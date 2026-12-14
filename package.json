@@ -1,0 +1,30 @@
+{
+	"name": "code-review",
+	"version": "1.0.0",
+	"private": true,
+	"description": "GitHub Action that reviews pull requests with Claude and approves or requests changes.",
+	"license": "MIT",
+	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/index.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check .",
+		"format": "biome check --write .",
+		"test": "vitest run",
+		"check": "npm run lint && npm run typecheck && npm test && npm run build"
+	},
+	"dependencies": {
+		"@anthropic-ai/sdk": "^1.21.0",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.11",
+		"@types/node": "^26.6.12",
+		"esbuild": "^0.28.2",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2"
+	}
+}
