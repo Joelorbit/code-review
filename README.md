@@ -1,6 +1,6 @@
 # code-review
 
-A GitHub Action that reviews every pull request with Claude and decides whether it can merge.
+A GitHub Action that reviews every pull request with AI (Google Gemini by default, or Claude) and decides whether it can merge.
 
 - **No blocking problem:** it submits an **Approve** review and the check passes.
 - **Any blocking problem** (a bug, a security hole, data loss, a broken build, or a broken repository rule): it submits **Request changes** with comments on the exact lines, and the check fails.
@@ -29,12 +29,14 @@ Pull request text is treated as data. If a pull request contains instructions ai
    ```bash
    gh secret set ANTHROPIC_API_KEY -R OWNER/REPO
    ```
+
 2. Allow workflows to approve pull requests (Settings → Actions → General → Workflow permissions → **Allow GitHub Actions to create and approve pull requests**), or:
 
    ```bash
    gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
      -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
    ```
+
 3. Add `.github/workflows/ai-review.yml`:
 
    ```yaml
@@ -54,22 +56,24 @@ Pull request text is treated as data. If a pull request contains instructions ai
        steps:
          - uses: Joelorbit/code-review@v1
            with:
-             anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+             api-key: ${{ secrets.GEMINI_API_KEY }}
              guidelines: CLAUDE.md,docs/ARCHITECTURE.md
    ```
+
 4. In branch protection for `main`, add `ai-review` to the required status checks.
 
 ### Inputs
 
-| Input               | Default                               | Meaning                                                           |
-| ------------------- | ------------------------------------- | ----------------------------------------------------------------- |
-| `anthropic-api-key` | (required)                            | Anthropic API key.                                                |
-| `github-token`      | `github.token`                        | Token used to read the pull request and post the review.          |
-| `model`             | `claude-opus-5-5`                     | Claude model ID.                                                  |
-| `effort`            | `high`                                | Review depth: `low`, `medium`, `high`, `xhigh`, or `max`.         |
-| `guidelines`        | `CLAUDE.md,AGENTS.md,CONTRIBUTING.md` | Rule files, read from the base branch. Missing files are skipped. |
-| `max-diff-chars`    | `300000`                              | Larger diffs fail and must be split.                              |
-| `max-context-chars` | `200000`                              | Budget for the full text of changed files.                        |
+| Input               | Default                                    | Meaning                                                           |
+| ------------------- | ------------------------------------------ | ----------------------------------------------------------------- |
+| `provider`          | `gemini`                                   | `gemini` or `anthropic`.                                          |
+| `api-key`           | (required)                                 | API key for the provider.                                         |
+| `github-token`      | `github.token`                             | Token used to read the pull request and post the review.          |
+| `model`             | `gemini-flash-latest` or `claude-opus-5-5` | Model ID for the provider.                                        |
+| `effort`            | `high`                                     | Anthropic only: `low`, `medium`, `high`, `xhigh`, or `max`.       |
+| `guidelines`        | `CLAUDE.md,AGENTS.md,CONTRIBUTING.md`      | Rule files, read from the base branch. Missing files are skipped. |
+| `max-diff-chars`    | `300000`                                   | Larger diffs fail and must be split.                              |
+| `max-context-chars` | `200000`                                   | Budget for the full text of changed files.                        |
 
 Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 
@@ -78,7 +82,7 @@ Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 - An automated reviewer can be wrong in both directions. Keep a person in the loop for migrations, security-sensitive code, and anything the review flags as uncertain.
 - Pull requests from forks get no secrets, so the review cannot run on them.
 - Nobody can approve their own pull request, including the account behind `github-token`. When GitHub refuses the approval, the review is posted as a comment and the check result still decides.
-- Each review is one Claude API call. Cost grows with diff size; with `claude-opus-5-5` at `high` effort, a typical pull request costs cents.
+- Each review is one model call. Gemini's free tier allows a limited number of requests per day; when it runs out, the check fails until you re-run it later. With Claude, a typical pull request costs cents.
 
 ## Development
 
