@@ -24,11 +24,13 @@ Pull request text is treated as data. If a pull request contains instructions ai
 
 ## Setup
 
-1. Add an Anthropic API key as a repository secret named `ANTHROPIC_API_KEY`:
+1. Get a free Gemini API key at https://aistudio.google.com/apikey (no card needed) and store it as a repository secret:
 
    ```bash
-   gh secret set ANTHROPIC_API_KEY -R OWNER/REPO
+   gh secret set GEMINI_API_KEY -R OWNER/REPO
    ```
+
+   To use Claude instead, store `ANTHROPIC_API_KEY` and set `provider: anthropic`.
 
 2. Allow workflows to approve pull requests (Settings → Actions → General → Workflow permissions → **Allow GitHub Actions to create and approve pull requests**), or:
 
