@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickGeminiModel } from "../src/providers.js";
+import { geminiCandidates, pickGeminiModel } from "../src/providers.js";
 import { placeFindings, reviewBody } from "../src/report.js";
 import { buildPrompt, type Finding, verdict } from "../src/review.js";
 
@@ -79,5 +79,18 @@ describe("pickGeminiModel", () => {
 	});
 	it("returns null when no Flash model exists", () => {
 		expect(pickGeminiModel(["models/gemini-2.5-pro"])).toBeNull();
+	});
+});
+
+describe("geminiCandidates", () => {
+	it("lists stable Flash models newest first, then previews, without duplicates", () => {
+		expect(
+			geminiCandidates([
+				"models/gemini-2.5-flash",
+				"models/gemini-3.8-flash",
+				"models/gemini-4-flash-preview",
+				"gemini-3.8-flash",
+			]),
+		).toEqual(["gemini-3.8-flash", "gemini-2.5-flash", "gemini-4-flash-preview"]);
 	});
 });

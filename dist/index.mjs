@@ -107889,23 +107889,31 @@ var DEFAULT_MODEL = {
   gemini: "",
   anthropic: "claude-opus-5-5"
 };
-function pickGeminiModel(names) {
+function geminiCandidates(names) {
   const bare = names.map((n) => n.replace(/^models\//, ""));
   const version2 = (n) => Number(/^gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0);
-  const newest = (list) => [...list].sort((a, b) => version2(b) - version2(a))[0] ?? null;
-  return newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n))) ?? newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash/.test(n) && !/(image|audio|tts|live|lite)/.test(n)));
+  const byVersion = (list) => [...new Set(list)].sort((a, b) => version2(b) - version2(a));
+  const stable = byVersion(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n)));
+  const other = byVersion(
+    bare.filter((n) => /^gemini-\d+(\.\d+)?-flash/.test(n) && !/(image|audio|tts|live|lite)/.test(n))
+  ).filter((n) => !stable.includes(n));
+  return [...stable, ...other];
 }
-async function resolveGeminiModel(ai, requested) {
-  if (requested) return requested;
+async function geminiModels(ai, requested) {
+  if (requested) return [requested];
   const names = [];
   for await (const model of await ai.models.list({ config: { pageSize: 100 } })) {
     if (model.name && (model.supportedActions ?? []).includes("generateContent")) names.push(model.name);
   }
-  const picked = pickGeminiModel(names);
-  if (!picked) throw new ReviewError("No Gemini Flash model is available for this API key. Set the model input.");
-  console.log(`Using Gemini model ${picked}.`);
-  return picked;
+  const candidates = geminiCandidates(names).slice(0, 2);
+  if (candidates.length === 0) {
+    throw new ReviewError("No Gemini Flash model is available for this API key. Set the model input.");
+  }
+  return candidates;
 }
+var RETRYABLE = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var RETRY_DELAYS_MS = [1e4, 3e4];
+var sleep3 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var ReviewError = class extends Error {
 };
 async function runReview(input3, options) {
@@ -107914,7 +107922,25 @@ async function runReview(input3, options) {
 }
 async function reviewWithGemini(input3, options) {
   const ai = new GoogleGenAI2({ apiKey: options.apiKey });
-  const model = await resolveGeminiModel(ai, options.model);
+  const models = await geminiModels(ai, options.model);
+  let lastProblem = "";
+  for (const model of models) {
+    console.log(`Using Gemini model ${model}.`);
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      if (attempt > 0) {
+        const delay2 = RETRY_DELAYS_MS[attempt - 1] ?? 3e4;
+        console.log(`${lastProblem} Retrying in ${delay2 / 1e3} s.`);
+        await sleep3(delay2);
+      }
+      const result = await askGemini(ai, model, input3);
+      if (result.ok) return { review: result.review, model };
+      lastProblem = result.problem;
+      if (!result.retry) break;
+    }
+  }
+  throw new ReviewError(`${lastProblem} Re-run the job later.`);
+}
+async function askGemini(ai, model, input3) {
   let text;
   try {
     const response = await ai.models.generateContent({
@@ -107930,16 +107956,28 @@ async function reviewWithGemini(input3, options) {
     text = response.text;
   } catch (error62) {
     const status = error62.status;
-    if (status === 400 || status === 401 || status === 403 || status === 404) {
-      throw new ReviewError(`Gemini rejected the request (${status}). Check GEMINI_API_KEY and the model name.`);
+    if (status === 401 || status === 403) {
+      throw new ReviewError(`Gemini rejected the API key (${status}). Check the GEMINI_API_KEY secret.`);
     }
-    if (status === 429) throw new ReviewError("Gemini free-tier limit reached. Re-run the job later.");
+    if (status === 400 || status === 404) {
+      return { ok: false, problem: `Gemini rejected the request for ${model} (${status}).`, retry: false };
+    }
+    if (status !== void 0 && RETRYABLE.has(status)) {
+      const why = status === 429 ? "is over its free-tier limit" : "is busy";
+      return { ok: false, problem: `Gemini ${model} ${why} (${status}).`, retry: true };
+    }
     throw error62;
   }
-  if (!text) throw new ReviewError("Gemini returned no review (the response may have been blocked).");
-  const parsed = ReviewResult.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new ReviewError("Gemini's review did not match the expected format. Re-run the job.");
-  return { review: parsed.data, model };
+  if (!text) return { ok: false, problem: `Gemini ${model} returned no review.`, retry: true };
+  let json3;
+  try {
+    json3 = JSON.parse(text);
+  } catch {
+    return { ok: false, problem: `Gemini ${model} returned malformed JSON.`, retry: true };
+  }
+  const parsed = ReviewResult.safeParse(json3);
+  if (!parsed.success) return { ok: false, problem: `Gemini ${model}'s review had the wrong shape.`, retry: true };
+  return { ok: true, review: parsed.data };
 }
 async function reviewWithClaude(input3, options) {
   const client = new Anthropic({ apiKey: options.apiKey });
