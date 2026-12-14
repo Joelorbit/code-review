@@ -1,20 +1,23 @@
-name: Claude pull request review
-description: Reviews a pull request with Claude, then approves it or requests changes. Blocking problems fail the check.
+name: AI pull request review
+description: Reviews a pull request with Gemini or Claude, then approves it or requests changes. Blocking problems fail the check.
 branding:
   icon: check-circle
   color: green
 inputs:
-  anthropic-api-key:
-    description: Anthropic API key. Store it as a repository secret.
+  provider:
+    description: "AI provider: gemini (free tier available) or anthropic."
+    default: gemini
+  api-key:
+    description: API key for the provider. Store it as a repository secret.
     required: true
   github-token:
     description: Token used to read the pull request and post the review.
     default: ${{ github.token }}
   model:
-    description: Claude model ID.
-    default: claude-opus-5-5
+    description: Model ID. Defaults to gemini-flash-latest for gemini and claude-opus-5-5 for anthropic.
+    default: ""
   effort:
-    description: "Review depth: low, medium, high, xhigh, or max."
+    description: "Anthropic only. Review depth: low, medium, high, xhigh, or max."
     default: high
   guidelines:
     description: Comma-separated repository files with rules the change must follow, read from the base branch.

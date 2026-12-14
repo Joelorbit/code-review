@@ -64,33 +64,6 @@ export function buildPrompt(input: ReviewInput): string {
 	return parts.join("\n");
 }
 
-export interface ReviewOptions {
-	model: string;
-	effort: "low" | "medium" | "high" | "xhigh" | "max";
-}
-
-export class ReviewRefusedError extends Error {}
-
-export async function runReview(client: Anthropic, input: ReviewInput, options: ReviewOptions): Promise<ReviewResult> {
-	const response = await client.beta.messages.parse({
-		model: options.model,
-		max_tokens: 32000,
-		// If the model declines, the API retries on a fallback model in the same call.
-		betas: ["server-side-fallback-2026-07-01"],
-		fallbacks: "default",
-		system: SYSTEM_PROMPT,
-		output_config: { effort: options.effort, format: betaZodOutputFormat(ReviewResult) },
-		messages: [{ role: "user", content: buildPrompt(input) }],
-	});
-	if (response.stop_reason === "refusal") {
-		throw new ReviewRefusedError("The model declined to review this change.");
-	}
-	if (response.stop_reason === "max_tokens" || !response.parsed_output) {
-		throw new Error(`Review output was incomplete (stop reason: ${response.stop_reason}).`);
-	}
-	return response.parsed_output;
-}
-
 export function verdict(result: ReviewResult): "APPROVE" | "REQUEST_CHANGES" {
 	return result.findings.some((f) => f.severity === "blocker") ? "REQUEST_CHANGES" : "APPROVE";
 }

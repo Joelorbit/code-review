@@ -1,9 +1,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import Anthropic from "@anthropic-ai/sdk";
 import { commentableLines, isSkippedFile, numberPatch } from "./diff.js";
 import { GitHub, GitHubError } from "./github.js";
+import { DEFAULT_MODEL, type Provider, type ProviderOptions, ReviewError, runReview } from "./providers.js";
 import { placeFindings, reviewBody } from "./report.js";
-import { type ReviewInput, type ReviewOptions, ReviewRefusedError, runReview, verdict } from "./review.js";
+import { type ReviewInput, verdict } from "./review.js";
 
 /** Read an action input the way GitHub passes it: INPUT_<NAME>. */
 function input(name: string, fallback = ""): string {
@@ -32,9 +32,15 @@ async function main(): Promise<void> {
 
 	const effort = input("effort", "high");
 	if (!(EFFORTS as readonly string[]).includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
-	const options: ReviewOptions = {
-		model: input("model", "claude-opus-5-5"),
-		effort: effort as ReviewOptions["effort"],
+	const provider = input("provider", "gemini");
+	if (provider !== "gemini" && provider !== "anthropic") fail("provider must be gemini or anthropic.");
+	const apiKey = input("api-key");
+	if (!apiKey) fail("Set the api-key input from a repository secret (GEMINI_API_KEY or ANTHROPIC_API_KEY).");
+	const options: ProviderOptions = {
+		provider: provider as Provider,
+		apiKey,
+		model: input("model", DEFAULT_MODEL[provider as Provider]),
+		effort: effort as ProviderOptions["effort"],
 	};
 	const maxDiffChars = Number(input("max-diff-chars", "300000"));
 	const maxFileChars = Number(input("max-context-chars", "200000"));
@@ -43,8 +49,6 @@ async function main(): Promise<void> {
 		.map((p) => p.trim())
 		.filter(Boolean);
 
-	const apiKey = input("anthropic-api-key");
-	if (!apiKey) fail("Set the anthropic-api-key input (store the key as a repository secret).");
 	const github = new GitHub(input("github-token", process.env.GITHUB_TOKEN ?? ""), process.env.GITHUB_REPOSITORY ?? "");
 
 	const pr = await github.pullRequest(number);
@@ -98,26 +102,14 @@ async function main(): Promise<void> {
 		if (content) guidelines.push({ path, content: content.slice(0, 60000) });
 	}
 
-	const client = new Anthropic({ apiKey });
 	let result: Awaited<ReturnType<typeof runReview>>;
 	try {
 		result = await runReview(
-			client,
-			{
-				title: pr.title,
-				description: pr.body ?? "",
-				author: pr.user.login,
-				diff,
-				files: fullFiles,
-				guidelines,
-			},
+			{ title: pr.title, description: pr.body ?? "", author: pr.user.login, diff, files: fullFiles, guidelines },
 			options,
 		);
 	} catch (error) {
-		if (error instanceof ReviewRefusedError) fail(`${error.message} A person must review this pull request.`);
-		if (error instanceof Anthropic.AuthenticationError) fail("The Anthropic API key was rejected.");
-		if (error instanceof Anthropic.RateLimitError) fail("Anthropic rate limit reached. Re-run the job later.");
-		if (error instanceof Anthropic.APIError) fail(`Anthropic API error ${error.status}: ${error.message}`);
+		if (error instanceof ReviewError) fail(`${error.message} The check stays red until a review succeeds.`);
 		throw error;
 	}
 
