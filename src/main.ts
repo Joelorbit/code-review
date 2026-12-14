@@ -102,9 +102,9 @@ async function main(): Promise<void> {
 		if (content) guidelines.push({ path, content: content.slice(0, 60000) });
 	}
 
-	let result: Awaited<ReturnType<typeof runReview>>;
+	let outcome: Awaited<ReturnType<typeof runReview>>;
 	try {
-		result = await runReview(
+		outcome = await runReview(
 			{ title: pr.title, description: pr.body ?? "", author: pr.user.login, diff, files: fullFiles, guidelines },
 			options,
 		);
@@ -113,9 +113,10 @@ async function main(): Promise<void> {
 		throw error;
 	}
 
+	const result = outcome.review;
 	const decision = verdict(result);
 	const { inline, general } = placeFindings(result.findings, commentable);
-	const body = reviewBody(result, decision, general, options.model);
+	const body = reviewBody(result, decision, general, outcome.model);
 	try {
 		await github.createReview(number, pr.head.sha, decision, body, inline);
 	} catch (error) {

@@ -48,16 +48,24 @@ export interface ProviderOptions {
 /** A failure the person running the workflow can fix; shown without a stack trace. */
 export class ReviewError extends Error {}
 
-export async function runReview(input: ReviewInput, options: ProviderOptions): Promise<ReviewResult> {
-	return options.provider === "gemini" ? reviewWithGemini(input, options) : reviewWithClaude(input, options);
+export interface ReviewOutcome {
+	review: ReviewResult;
+	/** The model that wrote the review, after any automatic choice. */
+	model: string;
 }
 
-async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): Promise<ReviewResult> {
+export async function runReview(input: ReviewInput, options: ProviderOptions): Promise<ReviewOutcome> {
+	if (options.provider === "gemini") return reviewWithGemini(input, options);
+	return { review: await reviewWithClaude(input, options), model: options.model };
+}
+
+async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): Promise<ReviewOutcome> {
 	const ai = new GoogleGenAI({ apiKey: options.apiKey });
+	const model = await resolveGeminiModel(ai, options.model);
 	let text: string | undefined;
 	try {
 		const response = await ai.models.generateContent({
-			model: await resolveGeminiModel(ai, options.model),
+			model,
 			contents: buildPrompt(input),
 			config: {
 				systemInstruction: SYSTEM_PROMPT,
@@ -78,7 +86,7 @@ async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): P
 	if (!text) throw new ReviewError("Gemini returned no review (the response may have been blocked).");
 	const parsed = ReviewResult.safeParse(JSON.parse(text));
 	if (!parsed.success) throw new ReviewError("Gemini's review did not match the expected format. Re-run the job.");
-	return parsed.data;
+	return { review: parsed.data, model };
 }
 
 async function reviewWithClaude(input: ReviewInput, options: ProviderOptions): Promise<ReviewResult> {

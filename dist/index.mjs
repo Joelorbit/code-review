@@ -107909,14 +107909,16 @@ async function resolveGeminiModel(ai, requested) {
 var ReviewError = class extends Error {
 };
 async function runReview(input3, options) {
-  return options.provider === "gemini" ? reviewWithGemini(input3, options) : reviewWithClaude(input3, options);
+  if (options.provider === "gemini") return reviewWithGemini(input3, options);
+  return { review: await reviewWithClaude(input3, options), model: options.model };
 }
 async function reviewWithGemini(input3, options) {
   const ai = new GoogleGenAI2({ apiKey: options.apiKey });
+  const model = await resolveGeminiModel(ai, options.model);
   let text;
   try {
     const response = await ai.models.generateContent({
-      model: await resolveGeminiModel(ai, options.model),
+      model,
       contents: buildPrompt(input3),
       config: {
         systemInstruction: SYSTEM_PROMPT,
@@ -107937,7 +107939,7 @@ async function reviewWithGemini(input3, options) {
   if (!text) throw new ReviewError("Gemini returned no review (the response may have been blocked).");
   const parsed = ReviewResult.safeParse(JSON.parse(text));
   if (!parsed.success) throw new ReviewError("Gemini's review did not match the expected format. Re-run the job.");
-  return parsed.data;
+  return { review: parsed.data, model };
 }
 async function reviewWithClaude(input3, options) {
   const client = new Anthropic({ apiKey: options.apiKey });
@@ -108086,9 +108088,9 @@ ${numberPatch(f3.patch)}`);
     const content = await github.fileAt(path4, pr.base.ref, pr.base.repo.full_name);
     if (content) guidelines.push({ path: path4, content: content.slice(0, 6e4) });
   }
-  let result;
+  let outcome;
   try {
-    result = await runReview(
+    outcome = await runReview(
       { title: pr.title, description: pr.body ?? "", author: pr.user.login, diff, files: fullFiles, guidelines },
       options
     );
@@ -108096,9 +108098,10 @@ ${numberPatch(f3.patch)}`);
     if (error62 instanceof ReviewError) fail2(`${error62.message} The check stays red until a review succeeds.`);
     throw error62;
   }
+  const result = outcome.review;
   const decision = verdict(result);
   const { inline, general } = placeFindings(result.findings, commentable);
-  const body = reviewBody(result, decision, general, options.model);
+  const body = reviewBody(result, decision, general, outcome.model);
   try {
     await github.createReview(number4, pr.head.sha, decision, body, inline);
   } catch (error62) {
