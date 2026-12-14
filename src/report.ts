@@ -1,60 +1,304 @@
 import type { ReviewComment } from "./github.js";
-import type { Finding, ReviewResult } from "./review.js";
+import type { Finding, PreviousFinding, ReviewResult } from "./review.js";
 
+/** Marks the review this action posts. */
 export const MARKER = "<!-- code-review-bot -->";
+/** Marks the walkthrough comment, which is edited in place on every review. */
+export const WALKTHROUGH_MARKER = "<!-- code-review:walkthrough -->";
+/** Marks answers to /ask questions. */
+export const CHAT_MARKER = "<!-- code-review:chat -->";
 
-const ICON: Record<Finding["severity"], string> = {
+const STATE_PATTERN = /<!-- code-review:state (.*?) -->/s;
+
+export type Verdict = "APPROVE" | "REQUEST_CHANGES";
+
+/** What the walkthrough comment remembers between reviews. */
+export interface ReviewState {
+	sha: string;
+	verdict: Verdict;
+	findings: PreviousFinding[];
+}
+
+const SEVERITY_LABEL: Record<Finding["severity"], string> = {
 	blocker: "🔴 Blocker",
 	suggestion: "🟡 Suggestion",
 	nit: "⚪ Nit",
 };
 
+const CATEGORY_LABEL: Record<Finding["category"], string> = {
+	bug: "🐛 Bug",
+	security: "🔒 Security",
+	data: "🗄️ Data",
+	"error-handling": "🧯 Error handling",
+	performance: "⚡ Performance",
+	tests: "🧪 Tests",
+	requirements: "📋 Requirements",
+	maintainability: "🧹 Maintainability",
+	docs: "📝 Docs",
+	style: "🎨 Style",
+};
+
 const ORDER: Finding["severity"][] = ["blocker", "suggestion", "nit"];
 
-function findingText(f: Finding): string {
-	return `**${ICON[f.severity]}: ${f.title}**\n\n${f.explanation}`;
+const EFFORT_LABEL = ["", "Trivial", "Simple", "Moderate", "Complex", "Very complex"];
+
+const LANGUAGE: Record<string, string> = {
+	ts: "ts",
+	tsx: "tsx",
+	js: "js",
+	jsx: "jsx",
+	mjs: "js",
+	py: "python",
+	go: "go",
+	rs: "rust",
+	java: "java",
+	kt: "kotlin",
+	rb: "ruby",
+	php: "php",
+	cs: "csharp",
+	sql: "sql",
+	sh: "bash",
+	yml: "yaml",
+	yaml: "yaml",
+	json: "json",
+	css: "css",
+	html: "html",
+	md: "markdown",
+};
+
+function language(path: string): string {
+	return LANGUAGE[path.split(".").pop()?.toLowerCase() ?? ""] ?? "";
+}
+
+/** A code fence longer than any backtick run inside the code. */
+function fence(code: string): string {
+	const longest = Math.max(2, ...[...code.matchAll(/`+/g)].map((m) => m[0].length));
+	return "`".repeat(longest + 1);
+}
+
+function cell(text: string): string {
+	return text.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+function shortSha(sha: string): string {
+	return sha.slice(0, 7);
+}
+
+function sortBySeverity<T extends { severity: Finding["severity"] }>(items: T[]): T[] {
+	return [...items].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+}
+
+function counts(findings: Finding[]): string {
+	return ORDER.map((s) => {
+		const n = findings.filter((f) => f.severity === s).length;
+		return `${n} ${s}${n === 1 ? "" : "s"}`;
+	}).join(" · ");
+}
+
+/** Whether every line from start to end can carry a multi-line comment. */
+function rangeCommentable(lines: Set<number> | undefined, start: number, end: number): boolean {
+	if (!lines || start <= 0 || end < start) return false;
+	for (let line = start; line <= end; line++) if (!lines.has(line)) return false;
+	return true;
+}
+
+function findingBody(f: Finding, committable: boolean): string {
+	const parts = [
+		`_${SEVERITY_LABEL[f.severity]}_ · _${CATEGORY_LABEL[f.category]}_`,
+		"",
+		`**${f.title}**`,
+		"",
+		f.explanation,
+	];
+	const fix = f.fix.replace(/\s+$/, "");
+	if (fix) {
+		const marks = fence(fix);
+		if (committable) {
+			parts.push("", `${marks}suggestion`, fix, marks);
+		} else {
+			parts.push(
+				"",
+				"<details>",
+				"<summary>Proposed fix</summary>",
+				"",
+				`${marks}${language(f.path)}`,
+				fix,
+				marks,
+				"",
+				"</details>",
+			);
+		}
+	}
+	return parts.join("\n");
 }
 
 /**
- * Split findings into inline comments (on a line GitHub accepts) and the rest,
- * which go in the review body so nothing is lost.
+ * Split findings into inline comments (on lines GitHub accepts) and the rest.
+ * Nits never go inline, to keep the diff readable. A fix becomes a one-click
+ * suggestion only when its whole line range is in the diff.
  */
 export function placeFindings(
 	findings: Finding[],
 	commentable: Map<string, Set<number>>,
-): { inline: ReviewComment[]; general: Finding[] } {
+): { inline: ReviewComment[]; outside: Finding[]; nits: Finding[] } {
 	const inline: ReviewComment[] = [];
-	const general: Finding[] = [];
-	for (const f of findings) {
-		if (f.line > 0 && commentable.get(f.path)?.has(f.line)) {
-			inline.push({ path: f.path, line: f.line, side: "RIGHT", body: findingText(f) });
-		} else {
-			general.push(f);
+	const outside: Finding[] = [];
+	const nits: Finding[] = [];
+	for (const f of sortBySeverity(findings)) {
+		const lines = commentable.get(f.path);
+		if (f.severity === "nit") {
+			nits.push(f);
+			continue;
 		}
+		if (f.line <= 0 || !lines?.has(f.line)) {
+			outside.push(f);
+			continue;
+		}
+		const start = f.start_line > 0 && f.start_line <= f.line ? f.start_line : f.line;
+		const multi = start < f.line && rangeCommentable(lines, start, f.line);
+		const committable = start === f.line || multi;
+		const comment: ReviewComment = { path: f.path, line: f.line, side: "RIGHT", body: findingBody(f, committable) };
+		if (multi) {
+			comment.start_line = start;
+			comment.start_side = "RIGHT";
+		}
+		inline.push(comment);
 	}
-	return { inline, general };
+	return { inline, outside, nits };
+}
+
+function location(f: Finding): string {
+	if (f.line <= 0) return f.path;
+	const start = f.start_line > 0 && f.start_line < f.line ? `${f.start_line}-` : "";
+	return `${f.path}:${start}${f.line}`;
+}
+
+function detailsList(summary: string, findings: Finding[]): string[] {
+	if (findings.length === 0) return [];
+	const lines = ["", "<details>", `<summary>${summary} (${findings.length})</summary>`, ""];
+	for (const f of findings) lines.push(`- \`${location(f)}\` ${findingBody(f, false).replace(/\n/g, "\n  ")}`, "");
+	lines.push("</details>");
+	return lines;
 }
 
 export function reviewBody(
 	result: ReviewResult,
-	decision: "APPROVE" | "REQUEST_CHANGES",
-	general: Finding[],
+	decision: Verdict,
+	placed: { inline: ReviewComment[]; outside: Finding[]; nits: Finding[] },
 	model: string,
 ): string {
-	const counts = ORDER.map((s) => `${result.findings.filter((f) => f.severity === s).length} ${s}`).join(" · ");
+	const blockers = result.findings.filter((f) => f.severity === "blocker").length;
 	const heading =
 		decision === "APPROVE"
 			? "### ✅ Approved: no blocking problems found"
-			: "### ❌ Changes requested: fix the blockers, then push again";
-	const lines = [MARKER, heading, "", result.summary, "", `Findings: ${counts}.`];
-	const sorted = [...general].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
-	if (sorted.length > 0) {
-		lines.push("", "#### Findings not tied to a changed line");
-		for (const f of sorted) {
-			const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
-			lines.push("", `\`${where}\` ${findingText(f)}`);
+			: `### ❌ Changes requested: ${blockers} blocker${blockers === 1 ? "" : "s"} to fix`;
+	const lines = [
+		MARKER,
+		heading,
+		"",
+		`**Actionable comments posted: ${placed.inline.length}** · ${counts(result.findings)}`,
+	];
+	lines.push(...detailsList("⚠️ Comments outside the diff", placed.outside));
+	lines.push(...detailsList("🧹 Nitpicks", placed.nits));
+	lines.push(
+		"",
+		"The walkthrough comment above has the summary of this pull request.",
+		"",
+		`<sub>Reviewed by ${model}. Every push is reviewed again. Ask a question with <code>/ask</code> in a comment.</sub>`,
+	);
+	return lines.join("\n");
+}
+
+const STATUS_LABEL = { met: "✅ Met", not_met: "❌ Not met", unclear: "❓ Unclear" } as const;
+
+export function walkthroughBody(
+	result: ReviewResult,
+	decision: Verdict,
+	sha: string,
+	model: string,
+	issueTitles: Map<number, string>,
+): string {
+	const lines = [WALKTHROUGH_MARKER, "## 📝 Walkthrough", "", result.summary.trim()];
+
+	if (result.changes.length > 0) {
+		lines.push("", "## Changes", "", "| File(s) | Change |", "| --- | --- |");
+		for (const entry of result.changes) {
+			lines.push(`| ${entry.files.map((f) => `\`${cell(f)}\``).join("<br>")} | ${cell(entry.change)} |`);
 		}
 	}
-	lines.push("", `<sub>Automated review by ${model}. Every push is reviewed again.</sub>`);
+
+	const diagram = result.diagram
+		.trim()
+		.replace(/^```(?:mermaid)?\s*/i, "")
+		.replace(/```\s*$/, "")
+		.trim();
+	if (diagram) lines.push("", "## Sequence diagram", "", "```mermaid", diagram.replace(/```/g, ""), "```");
+
+	if (result.linked_issues.length > 0) {
+		lines.push("", "## Linked issues", "", "| Issue | Requirement | Status | Note |", "| --- | --- | --- | --- |");
+		for (const item of result.linked_issues) {
+			const title = issueTitles.get(item.issue);
+			const issue = title ? `#${item.issue} ${cell(title)}` : `#${item.issue}`;
+			lines.push(`| ${issue} | ${cell(item.requirement)} | ${STATUS_LABEL[item.status]} | ${cell(item.note)} |`);
+		}
+	}
+
+	const effort = Math.min(5, Math.max(1, Math.round(result.effort)));
+	const minutes = Math.max(1, Math.round(result.effort_minutes));
+	lines.push("", "## Estimated review effort", "", `🎯 ${effort} (${EFFORT_LABEL[effort]}) · ⏱️ ~${minutes} minutes`);
+
+	const status =
+		decision === "APPROVE"
+			? "✅ **Approved.** No blocking problems found."
+			: "❌ **Changes requested.** Fix the blockers in the review comments, then push again.";
+	lines.push("", "## Review status", "", `${status} ${counts(result.findings)} on commit \`${shortSha(sha)}\`.`);
+
+	lines.push(
+		"",
+		"<details>",
+		"<summary>💬 Talk to the reviewer</summary>",
+		"",
+		"- Start a pull request comment with `/ask` and a question, for example `/ask why is this a blocker?`",
+		"- Reply to one of its line comments with `/ask` to discuss that line.",
+		"- Push a new commit to get a new review. The verdict changes only through a new review.",
+		"",
+		"</details>",
+		"",
+		`<sub>Reviewed by ${model}.</sub>`,
+	);
+
+	const state: ReviewState = {
+		sha,
+		verdict: decision,
+		findings: result.findings
+			.filter((f) => f.severity !== "nit")
+			.slice(0, 30)
+			.map((f) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title })),
+	};
+	// "--" cannot appear inside an HTML comment.
+	lines.push(`<!-- code-review:state ${JSON.stringify(state).replace(/--/g, "\\u002d\\u002d")} -->`);
 	return lines.join("\n");
+}
+
+/** The state saved in a walkthrough comment, or null when there is none. */
+export function readState(body: string | null | undefined): ReviewState | null {
+	const match = body ? STATE_PATTERN.exec(body) : null;
+	if (!match?.[1]) return null;
+	try {
+		const state = JSON.parse(match[1]) as ReviewState;
+		if (typeof state.sha !== "string" || !Array.isArray(state.findings)) return null;
+		if (state.verdict !== "APPROVE" && state.verdict !== "REQUEST_CHANGES") return null;
+		return state;
+	} catch {
+		return null;
+	}
+}
+
+export function chatBody(answer: string, model: string): string {
+	return [
+		CHAT_MARKER,
+		answer.trim(),
+		"",
+		`<sub>Answered by ${model}. This does not change the review verdict.</sub>`,
+	].join("\n");
 }

@@ -24,7 +24,40 @@ export interface ReviewComment {
 	path: string;
 	line: number;
 	side: "RIGHT";
+	start_line?: number;
+	start_side?: "RIGHT";
 	body: string;
+}
+
+export interface Issue {
+	number: number;
+	title: string;
+	body: string | null;
+	pull_request?: unknown;
+}
+
+export interface IssueComment {
+	id: number;
+	body: string | null;
+	user: { login: string; type: string } | null;
+}
+
+export interface Review {
+	id: number;
+	state: string;
+	commit_id: string;
+	body: string | null;
+	user: { login: string; type: string } | null;
+}
+
+export interface InlineComment {
+	id: number;
+	body: string;
+	path: string;
+	line: number | null;
+	diff_hunk: string;
+	in_reply_to_id?: number;
+	user: { login: string } | null;
 }
 
 export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
@@ -58,21 +91,25 @@ export class GitHub {
 		return (response.status === 204 ? undefined : await response.json()) as T;
 	}
 
+	/** Every page of a list endpoint, up to maxPages pages of 100. */
+	private async paginate<T>(path: string, maxPages = 30): Promise<T[]> {
+		const items: T[] = [];
+		const separator = path.includes("?") ? "&" : "?";
+		for (let page = 1; page <= maxPages; page += 1) {
+			const batch = await this.request<T[]>(`${path}${separator}per_page=100&page=${page}`);
+			items.push(...batch);
+			if (batch.length < 100) break;
+		}
+		return items;
+	}
+
 	pullRequest(number: number): Promise<PullRequest> {
 		return this.request(`/repos/${this.repo}/pulls/${number}`);
 	}
 
-	async changedFiles(number: number): Promise<ChangedFile[]> {
-		const files: ChangedFile[] = [];
-		// GitHub lists at most 3,000 files for a pull request.
-		for (let page = 1; page <= 30; page += 1) {
-			const batch = await this.request<ChangedFile[]>(
-				`/repos/${this.repo}/pulls/${number}/files?per_page=100&page=${page}`,
-			);
-			files.push(...batch);
-			if (batch.length < 100) break;
-		}
-		return files;
+	/** GitHub lists at most 3,000 files for a pull request. */
+	changedFiles(number: number): Promise<ChangedFile[]> {
+		return this.paginate(`/repos/${this.repo}/pulls/${number}/files`);
 	}
 
 	/** File text at a commit, or null when it does not exist there. */
@@ -87,6 +124,57 @@ export class GitHub {
 			if (error instanceof GitHubError && error.status === 404) return null;
 			throw error;
 		}
+	}
+
+	/** Every file path at a commit. */
+	async tree(sha: string, repo = this.repo): Promise<string[]> {
+		const result = await this.request<{ tree: { path: string; type: string }[] }>(
+			`/repos/${repo}/git/trees/${sha}?recursive=1`,
+		);
+		return result.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
+	}
+
+	/** An issue, or null when it does not exist or cannot be read. */
+	async issue(number: number): Promise<Issue | null> {
+		try {
+			return await this.request<Issue>(`/repos/${this.repo}/issues/${number}`);
+		} catch (error) {
+			if (error instanceof GitHubError && (error.status === 404 || error.status === 410)) return null;
+			throw error;
+		}
+	}
+
+	issueComments(number: number): Promise<IssueComment[]> {
+		return this.paginate(`/repos/${this.repo}/issues/${number}/comments`, 10);
+	}
+
+	async createIssueComment(number: number, body: string): Promise<void> {
+		await this.request(`/repos/${this.repo}/issues/${number}/comments`, {
+			method: "POST",
+			body: JSON.stringify({ body }),
+		});
+	}
+
+	async updateIssueComment(id: number, body: string): Promise<void> {
+		await this.request(`/repos/${this.repo}/issues/comments/${id}`, {
+			method: "PATCH",
+			body: JSON.stringify({ body }),
+		});
+	}
+
+	reviews(number: number): Promise<Review[]> {
+		return this.paginate(`/repos/${this.repo}/pulls/${number}/reviews`, 10);
+	}
+
+	inlineComments(number: number): Promise<InlineComment[]> {
+		return this.paginate(`/repos/${this.repo}/pulls/${number}/comments`, 10);
+	}
+
+	async replyToInlineComment(number: number, commentId: number, body: string): Promise<void> {
+		await this.request(`/repos/${this.repo}/pulls/${number}/comments/${commentId}/replies`, {
+			method: "POST",
+			body: JSON.stringify({ body }),
+		});
 	}
 
 	async createReview(

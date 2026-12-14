@@ -1,8 +1,8 @@
 {
 	"name": "code-review",
-	"version": "1.0.0",
+	"version": "2.0.0",
 	"private": true,
-	"description": "GitHub Action that reviews pull requests with Claude and approves or requests changes.",
+	"description": "GitHub Action that reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask questions.",
 	"license": "MIT",
 	"type": "module",
 	"engines": {

@@ -2,7 +2,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import { buildPrompt, type ReviewInput, ReviewResult, SYSTEM_PROMPT } from "./review.js";
+import {
+	buildChatPrompt,
+	buildPrompt,
+	CHAT_SYSTEM_PROMPT,
+	type ChatInput,
+	type ReviewInput,
+	ReviewResult,
+	SYSTEM_PROMPT,
+} from "./review.js";
 
 export type Provider = "gemini" | "anthropic";
 
@@ -12,10 +20,47 @@ export const DEFAULT_MODEL: Record<Provider, string> = {
 	anthropic: "claude-opus-5-5",
 };
 
-/**
- * Choose the newest stable "gemini-X-flash" model from a model list, falling
- * back to the newest Flash variant of any kind. Names may carry "models/".
- */
+export interface ProviderOptions {
+	provider: Provider;
+	apiKey: string;
+	model: string;
+	effort: "low" | "medium" | "high" | "xhigh" | "max";
+}
+
+/** A failure the person running the workflow can fix; shown without a stack trace. */
+export class ReviewError extends Error {}
+
+export interface Generation<T> {
+	value: T;
+	/** The model that produced the value, after any automatic choice. */
+	model: string;
+}
+
+export function generateReview(input: ReviewInput, options: ProviderOptions): Promise<Generation<ReviewResult>> {
+	return generate(
+		{ system: SYSTEM_PROMPT, prompt: buildPrompt(input), schema: ReviewResult, maxTokens: 32000 },
+		options,
+	);
+}
+
+export function generateAnswer(input: ChatInput, options: ProviderOptions): Promise<Generation<string>> {
+	return generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(input), maxTokens: 8000 }, options);
+}
+
+interface Request<T> {
+	system: string;
+	prompt: string;
+	/** Structured output; without it the answer is Markdown text. */
+	schema?: z.ZodType<T>;
+	maxTokens: number;
+}
+
+async function generate<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
+	return options.provider === "gemini" ? withGemini(request, options) : withClaude(request, options);
+}
+
+// ---------------------------------------------------------------- Gemini
+
 /**
  * Order the usable Gemini Flash models best first: stable "gemini-X-flash"
  * models newest first, then preview Flash variants. Lite and media models are
@@ -55,28 +100,9 @@ const RETRY_DELAYS_MS = [10_000, 30_000];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export interface ProviderOptions {
-	provider: Provider;
-	apiKey: string;
-	model: string;
-	effort: "low" | "medium" | "high" | "xhigh" | "max";
-}
+type Attempt<T> = { ok: true; value: T } | { ok: false; problem: string; retry: boolean };
 
-/** A failure the person running the workflow can fix; shown without a stack trace. */
-export class ReviewError extends Error {}
-
-export interface ReviewOutcome {
-	review: ReviewResult;
-	/** The model that wrote the review, after any automatic choice. */
-	model: string;
-}
-
-export async function runReview(input: ReviewInput, options: ProviderOptions): Promise<ReviewOutcome> {
-	if (options.provider === "gemini") return reviewWithGemini(input, options);
-	return { review: await reviewWithClaude(input, options), model: options.model };
-}
-
-async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): Promise<ReviewOutcome> {
+async function withGemini<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
 	const ai = new GoogleGenAI({ apiKey: options.apiKey });
 	const models = await geminiModels(ai, options.model);
 	let lastProblem = "";
@@ -89,8 +115,8 @@ async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): P
 				console.log(`${lastProblem} Retrying in ${delay / 1000} s.`);
 				await sleep(delay);
 			}
-			const result = await askGemini(ai, model, input);
-			if (result.ok) return { review: result.review, model };
+			const result = await askGemini(ai, model, request);
+			if (result.ok) return { value: result.value, model };
 			lastProblem = result.problem;
 			if (!result.retry) break;
 		}
@@ -98,19 +124,18 @@ async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): P
 	throw new ReviewError(`${lastProblem} Re-run the job later.`);
 }
 
-type GeminiAttempt = { ok: true; review: ReviewResult } | { ok: false; problem: string; retry: boolean };
-
-async function askGemini(ai: GoogleGenAI, model: string, input: ReviewInput): Promise<GeminiAttempt> {
+async function askGemini<T>(ai: GoogleGenAI, model: string, request: Request<T>): Promise<Attempt<T>> {
 	let text: string | undefined;
 	try {
 		const response = await ai.models.generateContent({
 			model,
-			contents: buildPrompt(input),
+			contents: request.prompt,
 			config: {
-				systemInstruction: SYSTEM_PROMPT,
-				responseMimeType: "application/json",
-				responseJsonSchema: z.toJSONSchema(ReviewResult),
-				maxOutputTokens: 32000,
+				systemInstruction: request.system,
+				maxOutputTokens: request.maxTokens,
+				...(request.schema
+					? { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(request.schema) }
+					: {}),
 			},
 		});
 		text = response.text;
@@ -128,39 +153,63 @@ async function askGemini(ai: GoogleGenAI, model: string, input: ReviewInput): Pr
 		}
 		throw error;
 	}
-	if (!text) return { ok: false, problem: `Gemini ${model} returned no review.`, retry: true };
+	if (!text) return { ok: false, problem: `Gemini ${model} returned no answer.`, retry: true };
+	if (!request.schema) return { ok: true, value: text as T };
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
 	} catch {
 		return { ok: false, problem: `Gemini ${model} returned malformed JSON.`, retry: true };
 	}
-	const parsed = ReviewResult.safeParse(json);
-	if (!parsed.success) return { ok: false, problem: `Gemini ${model}'s review had the wrong shape.`, retry: true };
-	return { ok: true, review: parsed.data };
+	const parsed = request.schema.safeParse(json);
+	if (!parsed.success) return { ok: false, problem: `Gemini ${model}'s answer had the wrong shape.`, retry: true };
+	return { ok: true, value: parsed.data };
 }
 
-async function reviewWithClaude(input: ReviewInput, options: ProviderOptions): Promise<ReviewResult> {
+// ---------------------------------------------------------------- Claude
+
+// Non-streaming requests must be expected to finish within 10 minutes, so
+// max_tokens stays at 16000.
+const CLAUDE_MAX_TOKENS = 16000;
+
+async function withClaude<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
 	const client = new Anthropic({ apiKey: options.apiKey });
+	const common = {
+		model: options.model,
+		max_tokens: Math.min(request.maxTokens, CLAUDE_MAX_TOKENS),
+		// If the model declines, the API retries on a fallback model in the same call.
+		betas: ["server-side-fallback-2026-07-01"],
+		fallbacks: "default" as const,
+		system: request.system,
+		messages: [{ role: "user" as const, content: request.prompt }],
+	};
 	try {
-		const response = await client.beta.messages.parse({
-			model: options.model,
-			max_tokens: 32000,
-			// If the model declines, the API retries on a fallback model in the same call.
-			betas: ["server-side-fallback-2026-07-01"],
-			fallbacks: "default",
-			system: SYSTEM_PROMPT,
-			output_config: { effort: options.effort, format: betaZodOutputFormat(ReviewResult) },
-			messages: [{ role: "user", content: buildPrompt(input) }],
-		});
-		if (response.stop_reason === "refusal") throw new ReviewError("The model declined to review this change.");
-		if (response.stop_reason === "max_tokens" || !response.parsed_output) {
-			throw new ReviewError(`Review output was incomplete (stop reason: ${response.stop_reason}). Re-run the job.`);
+		if (request.schema) {
+			const response = await client.beta.messages.parse({
+				...common,
+				output_config: { effort: options.effort, format: betaZodOutputFormat(request.schema) },
+			});
+			checkStop(response.stop_reason);
+			if (!response.parsed_output) throw new ReviewError("Claude returned no structured answer. Re-run the job.");
+			return { value: response.parsed_output as T, model: response.model };
 		}
-		return response.parsed_output;
+		const response = await client.beta.messages.create({ ...common, output_config: { effort: options.effort } });
+		checkStop(response.stop_reason);
+		const text = response.content
+			.filter((block) => block.type === "text")
+			.map((block) => block.text)
+			.join("\n")
+			.trim();
+		if (!text) throw new ReviewError("Claude returned no answer. Re-run the job.");
+		return { value: text as T, model: response.model };
 	} catch (error) {
 		if (error instanceof Anthropic.AuthenticationError) throw new ReviewError("The Anthropic API key was rejected.");
 		if (error instanceof Anthropic.RateLimitError) throw new ReviewError("Anthropic rate limit reached. Re-run later.");
 		throw error;
 	}
+}
+
+function checkStop(reason: string | null): void {
+	if (reason === "refusal") throw new ReviewError("The model declined to answer for this change.");
+	if (reason === "max_tokens") throw new ReviewError("The answer was cut off at the output limit. Re-run the job.");
 }

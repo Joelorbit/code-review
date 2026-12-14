@@ -1,0 +1,26 @@
+# Copy to .github/workflows/ai-review.yml and make "ai-review" a required check.
+name: AI review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ai-review:
+    name: ai-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: Joelorbit/code-review@v2
+        with:
+          api-key: ${{ secrets.GEMINI_API_KEY }}

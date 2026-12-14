@@ -1,0 +1,25 @@
+# Copy to .github/workflows/ai-chat.yml. Answers pull request comments that start with /ask.
+# Keep it in its own file: a skipped "ai-review" job on a comment event must never count as a passed review.
+name: AI chat
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  ai-chat:
+    if: ${{ startsWith(github.event.comment.body, '/ask') && (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: Joelorbit/code-review@v2
+        with:
+          api-key: ${{ secrets.GEMINI_API_KEY }}

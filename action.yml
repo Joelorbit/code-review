@@ -1,5 +1,5 @@
 name: AI pull request review
-description: Reviews a pull request with Gemini or Claude, then approves it or requests changes. Blocking problems fail the check.
+description: Reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask questions.
 branding:
   icon: check-circle
   color: green
@@ -20,13 +20,19 @@ inputs:
     description: "Anthropic only. Review depth: low, medium, high, xhigh, or max."
     default: high
   guidelines:
-    description: Comma-separated repository files with rules the change must follow, read from the base branch.
-    default: CLAUDE.md,AGENTS.md,CONTRIBUTING.md
+    description: Comma-separated rule files the change must follow, read from the base branch. Missing files are skipped.
+    default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
+  review-drafts:
+    description: Review draft pull requests too, so authors get feedback while they work.
+    default: "true"
+  bot-login:
+    description: Login that posts the reviews; only its walkthrough comments are trusted. Change it when github-token belongs to another account or app.
+    default: github-actions[bot]
   max-diff-chars:
     description: Larger diffs fail and must be split.
     default: "300000"
   max-context-chars:
-    description: Budget for the full text of changed files sent as context.
+    description: Budget for the full text of changed and related files sent as context.
     default: "200000"
 outputs:
   verdict:
