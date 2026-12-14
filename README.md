@@ -66,16 +66,16 @@ Pull request text is treated as data. If a pull request contains instructions ai
 
 ### Inputs
 
-| Input               | Default                                    | Meaning                                                           |
-| ------------------- | ------------------------------------------ | ----------------------------------------------------------------- |
-| `provider`          | `gemini`                                   | `gemini` or `anthropic`.                                          |
-| `api-key`           | (required)                                 | API key for the provider.                                         |
-| `github-token`      | `github.token`                             | Token used to read the pull request and post the review.          |
-| `model`             | `gemini-flash-latest` or `claude-opus-5-5` | Model ID for the provider.                                        |
-| `effort`            | `high`                                     | Anthropic only: `low`, `medium`, `high`, `xhigh`, or `max`.       |
-| `guidelines`        | `CLAUDE.md,AGENTS.md,CONTRIBUTING.md`      | Rule files, read from the base branch. Missing files are skipped. |
-| `max-diff-chars`    | `300000`                                   | Larger diffs fail and must be split.                              |
-| `max-context-chars` | `200000`                                   | Budget for the full text of changed files.                        |
+| Input               | Default                                   | Meaning                                                           |
+| ------------------- | ----------------------------------------- | ----------------------------------------------------------------- |
+| `provider`          | `gemini`                                  | `gemini` or `anthropic`.                                          |
+| `api-key`           | (required)                                | API key for the provider.                                         |
+| `github-token`      | `github.token`                            | Token used to read the pull request and post the review.          |
+| `model`             | newest Gemini Flash, or `claude-opus-5-5` | Model ID for the provider.                                        |
+| `effort`            | `high`                                    | Anthropic only: `low`, `medium`, `high`, `xhigh`, or `max`.       |
+| `guidelines`        | `CLAUDE.md,AGENTS.md,CONTRIBUTING.md`     | Rule files, read from the base branch. Missing files are skipped. |
+| `max-diff-chars`    | `300000`                                  | Larger diffs fail and must be split.                              |
+| `max-context-chars` | `200000`                                  | Budget for the full text of changed files.                        |
 
 Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 

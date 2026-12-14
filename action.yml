@@ -14,7 +14,7 @@ inputs:
     description: Token used to read the pull request and post the review.
     default: ${{ github.token }}
   model:
-    description: Model ID. Defaults to gemini-flash-latest for gemini and claude-opus-5-5 for anthropic.
+    description: Model ID. Empty picks the newest stable Gemini Flash model for gemini; claude-opus-5-5 for anthropic.
     default: ""
   effort:
     description: "Anthropic only. Review depth: low, medium, high, xhigh, or max."

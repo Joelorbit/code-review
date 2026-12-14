@@ -7,9 +7,36 @@ import { buildPrompt, type ReviewInput, ReviewResult, SYSTEM_PROMPT } from "./re
 export type Provider = "gemini" | "anthropic";
 
 export const DEFAULT_MODEL: Record<Provider, string> = {
-	gemini: "gemini-flash-latest",
+	// Empty means: pick the newest stable Flash model the key can use.
+	gemini: "",
 	anthropic: "claude-opus-5-5",
 };
+
+/**
+ * Choose the newest stable "gemini-X-flash" model from a model list, falling
+ * back to the newest Flash variant of any kind. Names may carry "models/".
+ */
+export function pickGeminiModel(names: string[]): string | null {
+	const bare = names.map((n) => n.replace(/^models\//, ""));
+	const version = (n: string) => Number(/^gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0);
+	const newest = (list: string[]) => [...list].sort((a, b) => version(b) - version(a))[0] ?? null;
+	return (
+		newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n))) ??
+		newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash/.test(n) && !/(image|audio|tts|live|lite)/.test(n)))
+	);
+}
+
+async function resolveGeminiModel(ai: GoogleGenAI, requested: string): Promise<string> {
+	if (requested) return requested;
+	const names: string[] = [];
+	for await (const model of await ai.models.list({ config: { pageSize: 100 } })) {
+		if (model.name && (model.supportedActions ?? []).includes("generateContent")) names.push(model.name);
+	}
+	const picked = pickGeminiModel(names);
+	if (!picked) throw new ReviewError("No Gemini Flash model is available for this API key. Set the model input.");
+	console.log(`Using Gemini model ${picked}.`);
+	return picked;
+}
 
 export interface ProviderOptions {
 	provider: Provider;
@@ -30,7 +57,7 @@ async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): P
 	let text: string | undefined;
 	try {
 		const response = await ai.models.generateContent({
-			model: options.model,
+			model: await resolveGeminiModel(ai, options.model),
 			contents: buildPrompt(input),
 			config: {
 				systemInstruction: SYSTEM_PROMPT,
@@ -42,7 +69,7 @@ async function reviewWithGemini(input: ReviewInput, options: ProviderOptions): P
 		text = response.text;
 	} catch (error) {
 		const status = (error as { status?: number }).status;
-		if (status === 400 || status === 401 || status === 403) {
+		if (status === 400 || status === 401 || status === 403 || status === 404) {
 			throw new ReviewError(`Gemini rejected the request (${status}). Check GEMINI_API_KEY and the model name.`);
 		}
 		if (status === 429) throw new ReviewError("Gemini free-tier limit reached. Re-run the job later.");

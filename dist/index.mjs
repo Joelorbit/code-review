@@ -107885,9 +107885,27 @@ function verdict(result) {
 
 // src/providers.ts
 var DEFAULT_MODEL = {
-  gemini: "gemini-flash-latest",
+  // Empty means: pick the newest stable Flash model the key can use.
+  gemini: "",
   anthropic: "claude-opus-5-5"
 };
+function pickGeminiModel(names) {
+  const bare = names.map((n) => n.replace(/^models\//, ""));
+  const version2 = (n) => Number(/^gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0);
+  const newest = (list) => [...list].sort((a, b) => version2(b) - version2(a))[0] ?? null;
+  return newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n))) ?? newest(bare.filter((n) => /^gemini-\d+(\.\d+)?-flash/.test(n) && !/(image|audio|tts|live|lite)/.test(n)));
+}
+async function resolveGeminiModel(ai, requested) {
+  if (requested) return requested;
+  const names = [];
+  for await (const model of await ai.models.list({ config: { pageSize: 100 } })) {
+    if (model.name && (model.supportedActions ?? []).includes("generateContent")) names.push(model.name);
+  }
+  const picked = pickGeminiModel(names);
+  if (!picked) throw new ReviewError("No Gemini Flash model is available for this API key. Set the model input.");
+  console.log(`Using Gemini model ${picked}.`);
+  return picked;
+}
 var ReviewError = class extends Error {
 };
 async function runReview(input3, options) {
@@ -107898,7 +107916,7 @@ async function reviewWithGemini(input3, options) {
   let text;
   try {
     const response = await ai.models.generateContent({
-      model: options.model,
+      model: await resolveGeminiModel(ai, options.model),
       contents: buildPrompt(input3),
       config: {
         systemInstruction: SYSTEM_PROMPT,
@@ -107910,7 +107928,7 @@ async function reviewWithGemini(input3, options) {
     text = response.text;
   } catch (error62) {
     const status = error62.status;
-    if (status === 400 || status === 401 || status === 403) {
+    if (status === 400 || status === 401 || status === 403 || status === 404) {
       throw new ReviewError(`Gemini rejected the request (${status}). Check GEMINI_API_KEY and the model name.`);
     }
     if (status === 429) throw new ReviewError("Gemini free-tier limit reached. Re-run the job later.");
