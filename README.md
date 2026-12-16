@@ -1,4 +1,14 @@
-# code-review
+<p align="center">
+  <img src=".github/assets/logo.svg" width="96" height="96" alt="code-review logo: a check mark in a speech bubble">
+</p>
+
+<h1 align="center">code-review</h1>
+
+<p align="center">
+  <a href="https://github.com/Joelorbit/code-review/actions/workflows/ci.yml"><img src="https://github.com/Joelorbit/code-review/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Joelorbit/code-review/releases/latest"><img src="https://img.shields.io/github/v/release/Joelorbit/code-review?color=1F6F4A" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Joelorbit/code-review?color=1F6F4A" alt="MIT license"></a>
+</p>
 
 A free AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer, comments on the exact lines with problems, offers one-click fixes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with Google Gemini or Groq, both free, or with Claude.
 
