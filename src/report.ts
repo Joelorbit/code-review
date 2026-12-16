@@ -204,7 +204,7 @@ export function reviewBody(
 		"",
 		"The walkthrough comment above has the summary of this pull request.",
 		"",
-		`<sub>Reviewed by ${model}. Every push is reviewed again. Ask a question with <code>/ask</code> in a comment.</sub>`,
+		`<sub>Reviewed by ${model}. Every push is reviewed again. Comment <code>/ask</code>, <code>/review</code>, or <code>/help</code>.</sub>`,
 	);
 	return lines.join("\n");
 }
@@ -258,9 +258,10 @@ export function walkthroughBody(
 		"<details>",
 		"<summary>💬 Talk to the reviewer</summary>",
 		"",
-		"- Start a pull request comment with `/ask` and a question, for example `/ask why is this a blocker?`",
-		"- Reply to one of its line comments with `/ask` to discuss that line.",
-		"- Push a new commit to get a new review. The verdict changes only through a new review.",
+		"- `/ask <question>` in a pull request comment, for example `/ask why is this a blocker?`",
+		"- `/ask` in a reply to one of its line comments discusses that line.",
+		"- `/review` reviews the latest commit again; a new push does the same.",
+		"- `/help` lists the commands.",
 		"",
 		"</details>",
 		"",
@@ -301,4 +302,86 @@ export function chatBody(answer: string, model: string): string {
 		"",
 		`<sub>Answered by ${model}. This does not change the review verdict.</sub>`,
 	].join("\n");
+}
+
+export function helpBody(reviewJob: string): string {
+	return [
+		CHAT_MARKER,
+		"### 🤖 Reviewer commands",
+		"",
+		"| Command | What it does |",
+		"| --- | --- |",
+		"| `/ask <question>` | Answers a question about this pull request, its diff, or the review. |",
+		"| `/ask <question>` in a reply to a line comment | Discusses that line and its finding. |",
+		`| \`/review\` | Reviews the latest commit again and updates the **${reviewJob}** check. |`,
+		"| `/help` | Shows this list. |",
+		"",
+		"Every push is reviewed automatically. Any 🔴 blocker requests changes; suggestions and nits never block.",
+		"Only collaborators can use these commands.",
+	].join("\n");
+}
+
+export interface Paint {
+	bold(text: string): string;
+	dim(text: string): string;
+	red(text: string): string;
+	yellow(text: string): string;
+	green(text: string): string;
+	cyan(text: string): string;
+}
+
+const ANSI = (code: number) => (text: string) => `\u001b[${code}m${text}\u001b[0m`;
+export const COLOR: Paint = {
+	bold: ANSI(1),
+	dim: ANSI(2),
+	red: ANSI(31),
+	yellow: ANSI(33),
+	green: ANSI(32),
+	cyan: ANSI(36),
+};
+const same = (text: string) => text;
+export const PLAIN: Paint = { bold: same, dim: same, red: same, yellow: same, green: same, cyan: same };
+
+function indent(text: string, by: string): string {
+	return text
+		.trim()
+		.split("\n")
+		.map((line) => `${by}${line}`)
+		.join("\n");
+}
+
+/** The review as plain text for a terminal, most severe findings first. */
+export function textReport(result: ReviewResult, decision: Verdict, model: string, paint: Paint = PLAIN): string {
+	const tone = { blocker: paint.red, suggestion: paint.yellow, nit: paint.dim } as const;
+	const out: string[] = [paint.bold("Summary"), indent(result.summary, "  "), ""];
+	if (result.changes.length > 0) {
+		out.push(paint.bold("Changes"));
+		for (const entry of result.changes) out.push(`  ${paint.cyan(entry.files.join(", "))}: ${entry.change}`);
+		out.push("");
+	}
+	const findings = sortBySeverity(result.findings);
+	if (findings.length > 0) {
+		out.push(paint.bold(`Findings (${counts(result.findings)})`), "");
+		for (const f of findings) {
+			out.push(
+				`${tone[f.severity](`[${f.severity}]`)} ${paint.cyan(location(f))} ${paint.dim(`(${f.category})`)}`,
+				`  ${paint.bold(f.title)}`,
+				indent(f.explanation, "  "),
+			);
+			const fix = f.fix.replace(/\s+$/, "");
+			if (fix) out.push(paint.dim("  Fix:"), indent(fix, `  ${paint.green("+")} `));
+			out.push("");
+		}
+	}
+	const effort = Math.min(5, Math.max(1, Math.round(result.effort)));
+	out.push(
+		paint.dim(`Review effort ${effort}/5 (${EFFORT_LABEL[effort]}), about ${Math.max(1, result.effort_minutes)} min.`),
+		decision === "APPROVE"
+			? paint.green(paint.bold("✔ Looks good: no blocking problems."))
+			: paint.red(
+					paint.bold(`✖ Changes needed: ${result.findings.filter((f) => f.severity === "blocker").length} blocker(s).`),
+				),
+		paint.dim(`Reviewed by ${model}.`),
+	);
+	return out.join("\n");
 }

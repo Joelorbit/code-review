@@ -60,6 +60,14 @@ export interface InlineComment {
 	user: { login: string } | null;
 }
 
+export interface WorkflowRun {
+	id: number;
+	name: string | null;
+	path: string;
+	status: string | null;
+	html_url: string;
+}
+
 export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
 
 export class GitHub {
@@ -174,6 +182,35 @@ export class GitHub {
 		await this.request(`/repos/${this.repo}/pulls/${number}/comments/${commentId}/replies`, {
 			method: "POST",
 			body: JSON.stringify({ body }),
+		});
+	}
+
+	/** Pull request workflow runs for a commit, newest first. */
+	async workflowRuns(headSha: string): Promise<WorkflowRun[]> {
+		const result = await this.request<{ workflow_runs: WorkflowRun[] }>(
+			`/repos/${this.repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=50`,
+		);
+		return result.workflow_runs;
+	}
+
+	/** Jobs of a workflow run's latest attempt. */
+	async runJobs(runId: number): Promise<{ name: string }[]> {
+		const result = await this.request<{ jobs: { name: string }[] }>(
+			`/repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`,
+		);
+		return result.jobs;
+	}
+
+	async rerunWorkflow(runId: number): Promise<void> {
+		await this.request(`/repos/${this.repo}/actions/runs/${runId}/rerun`, { method: "POST" });
+	}
+
+	/** Add an emoji reaction to a comment, as a quick "seen". */
+	async react(commentId: number, inline: boolean, content: "eyes" | "rocket" | "+1"): Promise<void> {
+		const kind = inline ? "pulls" : "issues";
+		await this.request(`/repos/${this.repo}/${kind}/comments/${commentId}/reactions`, {
+			method: "POST",
+			body: JSON.stringify({ content }),
 		});
 	}
 

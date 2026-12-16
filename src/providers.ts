@@ -84,8 +84,15 @@ export function pickGeminiModel(names: string[]): string | null {
 async function geminiModels(ai: GoogleGenAI, requested: string): Promise<string[]> {
 	if (requested) return [requested];
 	const names: string[] = [];
-	for await (const model of await ai.models.list({ config: { pageSize: 100 } })) {
-		if (model.name && (model.supportedActions ?? []).includes("generateContent")) names.push(model.name);
+	try {
+		for await (const model of await ai.models.list({ config: { pageSize: 100 } })) {
+			if (model.name && (model.supportedActions ?? []).includes("generateContent")) names.push(model.name);
+		}
+	} catch (error) {
+		const status = (error as { status?: number }).status;
+		const invalidKey = status === 401 || status === 403 || /API_KEY_INVALID/.test(String(error));
+		if (invalidKey) throw new ReviewError("Gemini rejected the API key. Check GEMINI_API_KEY.");
+		throw error;
 	}
 	const candidates = geminiCandidates(names).slice(0, 2);
 	if (candidates.length === 0) {
@@ -141,7 +148,7 @@ async function askGemini<T>(ai: GoogleGenAI, model: string, request: Request<T>)
 		text = response.text;
 	} catch (error) {
 		const status = (error as { status?: number }).status;
-		if (status === 401 || status === 403) {
+		if (status === 401 || status === 403 || /API_KEY_INVALID/.test(String(error))) {
 			throw new ReviewError(`Gemini rejected the API key (${status}). Check the GEMINI_API_KEY secret.`);
 		}
 		if (status === 400 || status === 404) {

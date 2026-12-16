@@ -9,6 +9,17 @@ export function askedQuestion(body: string): string | null {
 	return match ? (match[1] ?? "").trim() : null;
 }
 
+export type Command = { name: "ask"; question: string } | { name: "review" } | { name: "help" };
+
+/** The command a pull request comment starts with: /ask, /review, or /help. */
+export function parseCommand(body: string): Command | null {
+	const question = askedQuestion(body);
+	if (question !== null) return { name: "ask", question };
+	const match = /^\s*\/(review|help)\b/i.exec(body);
+	if (!match) return null;
+	return match[1]?.toLowerCase() === "review" ? { name: "review" } : { name: "help" };
+}
+
 const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+$/i;
 
 /**

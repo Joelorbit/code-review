@@ -1,5 +1,5 @@
 name: AI pull request review
-description: Reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask questions.
+description: Reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask, /review, and /help commands.
 branding:
   icon: check-circle
   color: green
@@ -22,6 +22,12 @@ inputs:
   guidelines:
     description: Comma-separated rule files the change must follow, read from the base branch. Missing files are skipped.
     default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
+  ignore:
+    description: 'Comma- or newline-separated globs of paths not to review, such as "docs/**,*.snap". Lock files, dist/, and binaries are always skipped.'
+    default: ""
+  review-job:
+    description: Name of the job that runs the review; /review re-runs the workflow run that holds it.
+    default: ai-review
   review-drafts:
     description: Review draft pull requests too, so authors get feedback while they work.
     default: "true"
