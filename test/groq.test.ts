@@ -8,6 +8,7 @@ import {
 	groqTokenLimit,
 	type ProviderOptions,
 	ReviewError,
+	resetGroqLimits,
 } from "../src/providers.js";
 import { compactChatInput, compactReviewInput, type ReviewInput } from "../src/review.js";
 
@@ -62,6 +63,7 @@ const ok = (content: string, finish = "stop"): Reply => ({
 });
 
 afterEach(() => {
+	resetGroqLimits();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -128,6 +130,45 @@ describe("Groq reviews", () => {
 		expect(bodies[1]?.reasoning_effort).toBe("low");
 	});
 
+	it("keeps a wider margin when Groq refuses a request its numbers say fits", async () => {
+		const odd = {
+			status: 413,
+			body: { error: { message: "Request too large: Limit 8000, Requested 7700" } },
+		};
+		const bodies = mockGroq(["openai/gpt-oss-120b"], [odd, odd, ok(JSON.stringify(review))]);
+		const result = await generateReview(input, options);
+		expect(bodies.map((b) => b.max_completion_tokens)).toEqual([8192, 6144, 4608]);
+		expect(result.model).toBe("openai/gpt-oss-120b");
+	});
+
+	it("halves the answer reservation when Groq does not say its limit", async () => {
+		const tooLarge = { status: 413, body: { error: { message: "Request too large" } } };
+		const bodies = mockGroq(["openai/gpt-oss-120b"], [tooLarge, ok(JSON.stringify(review))]);
+		await generateReview(input, options);
+		expect(bodies.map((b) => b.max_completion_tokens)).toEqual([8192, 4096]);
+	});
+
+	it("reads the limit from the rate-limit header", async () => {
+		const tooLarge = {
+			status: 413,
+			body: { error: { message: "Request too large" } },
+			headers: { "x-ratelimit-limit-tokens": "6000" },
+		};
+		const bodies = mockGroq(["openai/gpt-oss-120b"], [tooLarge, ok(JSON.stringify(review))]);
+		await generateReview(input, options);
+		const second = bodies[1]?.max_completion_tokens as number;
+		expect(second).toBeLessThan(6000);
+		expect(second).toBeGreaterThanOrEqual(2000);
+	});
+
+	it("skips requests that cannot fit once the limit is known", async () => {
+		const huge = { status: 413, body: { error: { message: "Request too large: Limit 8000, Requested 30000" } } };
+		const bodies = mockGroq(["openai/gpt-oss-120b"], [huge]);
+		const big = { ...input, diff: "x".repeat(40_000) };
+		await expect(generateReview(big, options)).rejects.toThrow(/Even the diff alone is too large/);
+		expect(bodies).toHaveLength(1);
+	});
+
 	it("drops context, then says the diff alone is too large", async () => {
 		const huge = {
 			status: 413,
@@ -155,7 +196,7 @@ describe("Groq reviews", () => {
 			headers: { "retry-after": "3600" },
 		};
 		mockGroq(["openai/gpt-oss-120b"], [daily]);
-		await expect(generateReview(input, options)).rejects.toThrow(/used up for now \(try again in 60 min\)/);
+		await expect(generateReview(input, options)).rejects.toThrow(/used up for now; try again in 60 min/);
 	});
 
 	it("explains a rejected key", async () => {

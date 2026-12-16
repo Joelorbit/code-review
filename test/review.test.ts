@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { geminiCandidates, pickGeminiModel } from "../src/providers.js";
+import { geminiCandidates } from "../src/providers.js";
+
+const firstGemini = (names: string[]) => geminiCandidates(names)[0] ?? null;
+
 import { placeFindings, readState, reviewBody, walkthroughBody } from "../src/report.js";
 import { buildPrompt, type Finding, type ReviewResult, verdict } from "../src/review.js";
 
@@ -139,7 +142,7 @@ describe("buildPrompt", () => {
 describe("Gemini model choice", () => {
 	it("prefers the newest stable Flash model", () => {
 		expect(
-			pickGeminiModel([
+			firstGemini([
 				"models/gemini-2.0-flash",
 				"models/gemini-2.5-flash",
 				"models/gemini-2.5-pro",
@@ -149,11 +152,11 @@ describe("Gemini model choice", () => {
 	});
 	it("falls back to a preview Flash model, skipping lite and media variants", () => {
 		expect(
-			pickGeminiModel(["models/gemini-3-flash-preview", "models/gemini-3-flash-lite", "models/gemini-3-flash-image"]),
+			firstGemini(["models/gemini-3-flash-preview", "models/gemini-3-flash-lite", "models/gemini-3-flash-image"]),
 		).toBe("gemini-3-flash-preview");
 	});
 	it("returns null when no Flash model exists", () => {
-		expect(pickGeminiModel(["models/gemini-2.5-pro"])).toBeNull();
+		expect(firstGemini(["models/gemini-2.5-pro"])).toBeNull();
 	});
 	it("lists stable Flash models newest first, then previews, without duplicates", () => {
 		expect(

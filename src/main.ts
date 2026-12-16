@@ -75,8 +75,11 @@ function readConfig(): Config {
 	const effort = input("effort", DEFAULT_EFFORT[provider]) as Effort;
 	if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
 	const apiKey = input("api-key");
-	if (!apiKey)
-		fail(`Set the api-key input from a repository secret, such as \${{ secrets.${API_KEY_ENV[provider]} }}.`);
+	if (!apiKey) {
+		fail(
+			`The api-key input is empty. Store the key as the repository secret ${API_KEY_ENV[provider]} and pass it as api-key: \${{ secrets.${API_KEY_ENV[provider]} }}. Pull requests from forks never receive secrets, so they cannot be reviewed.`,
+		);
+	}
 	return {
 		options: { provider, apiKey, model: input("model", DEFAULT_MODEL[provider]), effort },
 		maxDiffChars: count("max-diff-chars", 300_000),
@@ -206,7 +209,7 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 				"",
 				`⚠️ The review of commit \`${sha.slice(0, 7)}\` failed: ${message}`,
 				"",
-				"Re-run the **ai-review** job from the Checks tab, or push a new commit.",
+				`Comment \`/review\` to try again, re-run the **${config.reviewJob}** job from the Checks tab, or push a new commit.`,
 				saved,
 			].join("\n"),
 		).catch(() => undefined);

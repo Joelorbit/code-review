@@ -158,6 +158,12 @@ To use Groq or Claude, store `GROQ_API_KEY` or `ANTHROPIC_API_KEY`, set `provide
 - The command line never sends files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) and warns about them.
 - Related files are found for JavaScript, TypeScript, and Python imports, including `tsconfig.json` path aliases.
 
+## Versions
+
+`Joelorbit/code-review@v2` means "the newest 2.x release". The `v2` tag moves forward with every fix and feature that does not break your workflow, so you get them without editing anything. Breaking changes would come as `v3`, which you opt into.
+
+For a version that never changes, pin an exact release such as `@v2.1.0`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
+
 ## Development
 
 ```bash
@@ -165,7 +171,13 @@ npm ci
 npm run check   # lint, typecheck, tests, build
 ```
 
-`dist/` holds the bundled action (`index.mjs`) and command line (`cli.mjs`) and is committed; CI fails when it does not match the source. Release by moving the `v2` tag to the new commit.
+`dist/` holds the bundled action (`index.mjs`) and command line (`cli.mjs`) and is committed; CI fails when it does not match the source.
+
+To release: set `version` in `package.json`, add a `CHANGELOG.md` entry, merge, then push the tag. The release workflow checks the build, publishes the GitHub release, and moves `v2`.
+
+```bash
+git tag v2.1.0 && git push origin v2.1.0
+```
 
 ## License
 

@@ -61,7 +61,7 @@ main() {
 	esac
 
 	# 1. The API key, stored as a secret. It never touches disk or the command line.
-	if gh secret list -R "$repo" 2>/dev/null | grep -q "^${secret}\b"; then
+	if gh secret list -R "$repo" 2>/dev/null | awk '{print $1}' | grep -qx "$secret"; then
 		ok "Secret ${secret} is already set."
 	elif [ -n "${!secret:-}" ]; then
 		printf '%s' "${!secret}" | gh secret set "$secret" -R "$repo"

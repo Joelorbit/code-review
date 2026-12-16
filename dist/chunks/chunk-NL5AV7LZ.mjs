@@ -35071,9 +35071,10 @@ function compactReviewInput(input2, level) {
   }
   return null;
 }
-function compactChatInput(input2, level) {
-  if (level > 4 || input2.diff.length < 2e3) return null;
-  const keep = Math.max(2e3, Math.floor(input2.diff.length / 2));
+function compactChatInput(input2, level, fit) {
+  if (level > 4 || input2.diff.length <= 2e3) return null;
+  const share = fit !== void 0 ? Math.min(0.5, fit * 0.8) : 0.5;
+  const keep = Math.max(2e3, Math.floor(input2.diff.length * share));
   return {
     ...input2,
     diff: `${input2.diff.slice(0, keep)}
@@ -62764,7 +62765,15 @@ var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var ReviewError = class extends Error {
 };
 var TooLargeError = class extends ReviewError {
+  constructor(message, fit) {
+    super(message);
+    this.fit = fit;
+  }
+  fit;
 };
+function estimateTokens(text) {
+  return Math.ceil(text.length / 3.5);
+}
 var TOO_LARGE_ADVICE = "Split the pull request, or use a provider with a larger limit (Gemini's free tier, or a paid Groq or Anthropic plan).";
 async function generateReview(input2, options) {
   let current = input2;
@@ -62793,7 +62802,7 @@ async function generateAnswer(input2, options) {
       return await generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(current), maxTokens: 8e3 }, options);
     } catch (error62) {
       if (!(error62 instanceof TooLargeError)) throw error62;
-      const smaller = compactChatInput(current, level);
+      const smaller = compactChatInput(current, level, error62.fit);
       if (!smaller) throw new ReviewError(`${error62.message} ${TOO_LARGE_ADVICE}`);
       console.log(`${error62.message} Retrying with a shorter diff.`);
       current = smaller;
@@ -62975,13 +62984,25 @@ async function groqFetch(path2, apiKey, body) {
     body: body ? JSON.stringify(body) : void 0
   });
   const text = await response.text();
-  if (response.ok) return { ok: true, json: JSON.parse(text) };
+  if (response.ok) {
+    try {
+      return { ok: true, json: JSON.parse(text) };
+    } catch {
+      return { status: 502, message: "Groq sent a response that is not JSON.", retryAfter: 0, tokenLimit: null };
+    }
+  }
   let message = text.slice(0, 500);
   try {
     message = JSON.parse(text).error?.message ?? message;
   } catch {
   }
-  return { status: response.status, message, retryAfter: Number(response.headers.get("retry-after") ?? "") || 0 };
+  const header = (name) => Number(response.headers.get(name) ?? "") || 0;
+  return {
+    status: response.status,
+    message,
+    retryAfter: header("retry-after"),
+    tokenLimit: header("x-ratelimit-limit-tokens") || null
+  };
 }
 async function groqModels(apiKey, requested) {
   if (requested) return [requested];
@@ -63000,19 +63021,36 @@ async function groqModels(apiKey, requested) {
   return candidates;
 }
 var GROQ_MAX_WAIT_S = 70;
+var GROQ_MAX_OUT = 8192;
+var GROQ_MIN_OUT = 2e3;
+var groqLimits = /* @__PURE__ */ new Map();
+function groqTooLarge(model, prompt, limit) {
+  return new TooLargeError(
+    `The prompt is too large for Groq ${model}: about ${prompt} tokens, limit ${limit} a minute.`,
+    Math.max(0, limit - GROQ_MIN_OUT - 300) / prompt
+  );
+}
 async function withGroq(request, options) {
   const models = await groqModels(options.apiKey, options.model);
+  const schema = request.schema ? groqSchema(external_exports.toJSONSchema(request.schema)) : void 0;
   let lastProblem = "";
   for (const model of models) {
     console.log(`Using Groq model ${model}.`);
-    let maxOut = Math.min(request.maxTokens, 8192);
-    let effort = GROQ_EFFORT[options.effort];
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const strict = request.schema !== void 0 && groqStrict(model);
-      const system = request.schema && !strict ? `${request.system}
+    const strict = schema !== void 0 && groqStrict(model);
+    const system = schema && !strict ? `${request.system}
 
 Answer with one JSON object that matches this JSON schema:
-${JSON.stringify(groqSchema(external_exports.toJSONSchema(request.schema)))}` : request.system;
+${JSON.stringify(schema)}` : request.system;
+    const promptTokens = estimateTokens(system + request.prompt + (strict ? JSON.stringify(schema) : ""));
+    let maxOut = Math.min(request.maxTokens, GROQ_MAX_OUT);
+    const known = groqLimits.get(model);
+    if (known) {
+      maxOut = Math.min(maxOut, known - promptTokens - 300);
+      if (maxOut < GROQ_MIN_OUT) throw groqTooLarge(model, promptTokens, known);
+    }
+    let effort = GROQ_EFFORT[options.effort];
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (maxOut < 4e3) effort = "low";
       const result = await groqFetch("/chat/completions", options.apiKey, {
         model,
         messages: [
@@ -63021,37 +63059,37 @@ ${JSON.stringify(groqSchema(external_exports.toJSONSchema(request.schema)))}` : 
         ],
         max_completion_tokens: maxOut,
         ...model.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : {},
-        ...request.schema ? strict ? {
-          response_format: {
-            type: "json_schema",
-            json_schema: {
-              name: "review",
-              strict: true,
-              schema: groqSchema(external_exports.toJSONSchema(request.schema))
-            }
-          }
-        } : { response_format: { type: "json_object" } } : {}
+        ...schema ? {
+          response_format: strict ? { type: "json_schema", json_schema: { name: "review", strict: true, schema } } : { type: "json_object" }
+        } : {}
       });
       if (!("ok" in result)) {
         const { status, message } = result;
         if (status === 401 || status === 403) throw new ReviewError("Groq rejected the API key. Check GROQ_API_KEY.");
-        const size = groqTokenLimit(message);
         if (status === 413 || /request too large|context.length|too many tokens/i.test(message)) {
-          const prompt = size ? size.requested - maxOut : Number.POSITIVE_INFINITY;
-          const room = size ? size.limit - prompt - 300 : 0;
-          if (room >= 2e3 && room < maxOut) {
-            maxOut = room;
-            if (room < 4e3) effort = "low";
+          const size = groqTokenLimit(message);
+          const limit = size?.limit ?? result.tokenLimit;
+          if (limit) {
+            groqLimits.set(model, limit);
+            const prompt = size ? size.requested - maxOut : promptTokens;
+            const room = limit - prompt - 300;
+            const next = room < maxOut ? room : Math.floor(maxOut * 0.75);
+            if (next >= GROQ_MIN_OUT) {
+              maxOut = next;
+              continue;
+            }
+            throw groqTooLarge(model, prompt, limit);
+          }
+          if (Math.floor(maxOut / 2) >= GROQ_MIN_OUT) {
+            maxOut = Math.floor(maxOut / 2);
             continue;
           }
-          throw new TooLargeError(
-            size ? `The prompt is too large for Groq ${model}: about ${prompt} tokens, limit ${size.limit} per minute.` : `The prompt is too large for Groq ${model}.`
-          );
+          throw new TooLargeError(`The prompt is too large for Groq ${model}.`);
         }
         if (status === 429) {
           if (result.retryAfter > GROQ_MAX_WAIT_S) {
             throw new ReviewError(
-              `Groq's limit for ${model} is used up for now (try again in ${Math.ceil(result.retryAfter / 60)} min). ${message}`
+              `Groq's limit for ${model} is used up for now; try again in ${Math.ceil(result.retryAfter / 60)} min. ${message}`
             );
           }
           const wait = Math.max(5, result.retryAfter || 20);
@@ -63072,11 +63110,11 @@ ${JSON.stringify(groqSchema(external_exports.toJSONSchema(request.schema)))}` : 
         break;
       }
       const choice = result.json.choices?.[0];
-      const text = choice?.message?.content?.trim();
       if (choice?.finish_reason === "length") {
         lastProblem = `Groq ${model}'s answer was cut off at ${maxOut} tokens.`;
         break;
       }
+      const text = choice?.message?.content?.trim();
       if (!text) {
         lastProblem = `Groq ${model} returned no answer.`;
         continue;

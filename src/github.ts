@@ -42,14 +42,6 @@ export interface IssueComment {
 	user: { login: string; type: string } | null;
 }
 
-export interface Review {
-	id: number;
-	state: string;
-	commit_id: string;
-	body: string | null;
-	user: { login: string; type: string } | null;
-}
-
 export interface InlineComment {
 	id: number;
 	body: string;
@@ -69,6 +61,17 @@ export interface WorkflowRun {
 }
 
 export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+
+/** GitHub refuses comment and review bodies longer than 65,536 characters. */
+const MAX_BODY = 65_536;
+
+/** A body GitHub accepts: too long, it is cut with a note, keeping any trailing state comment. */
+export function fitBody(body: string, max = MAX_BODY): string {
+	if (body.length <= max) return body;
+	const state = /\n<!-- code-review:state .*? -->$/s.exec(body)?.[0] ?? "";
+	const note = "\n\n_(Cut to fit GitHub's comment size limit.)_";
+	return body.slice(0, max - note.length - state.length) + note + state;
+}
 
 export class GitHub {
 	constructor(
@@ -159,19 +162,15 @@ export class GitHub {
 	async createIssueComment(number: number, body: string): Promise<void> {
 		await this.request(`/repos/${this.repo}/issues/${number}/comments`, {
 			method: "POST",
-			body: JSON.stringify({ body }),
+			body: JSON.stringify({ body: fitBody(body) }),
 		});
 	}
 
 	async updateIssueComment(id: number, body: string): Promise<void> {
 		await this.request(`/repos/${this.repo}/issues/comments/${id}`, {
 			method: "PATCH",
-			body: JSON.stringify({ body }),
+			body: JSON.stringify({ body: fitBody(body) }),
 		});
-	}
-
-	reviews(number: number): Promise<Review[]> {
-		return this.paginate(`/repos/${this.repo}/pulls/${number}/reviews`, 10);
 	}
 
 	inlineComments(number: number): Promise<InlineComment[]> {
@@ -181,7 +180,7 @@ export class GitHub {
 	async replyToInlineComment(number: number, commentId: number, body: string): Promise<void> {
 		await this.request(`/repos/${this.repo}/pulls/${number}/comments/${commentId}/replies`, {
 			method: "POST",
-			body: JSON.stringify({ body }),
+			body: JSON.stringify({ body: fitBody(body) }),
 		});
 	}
 
@@ -223,7 +222,12 @@ export class GitHub {
 	): Promise<void> {
 		await this.request(`/repos/${this.repo}/pulls/${number}/reviews`, {
 			method: "POST",
-			body: JSON.stringify({ commit_id: commitId, event, body, comments }),
+			body: JSON.stringify({
+				commit_id: commitId,
+				event,
+				body: fitBody(body),
+				comments: comments.map((c) => ({ ...c, body: fitBody(c.body) })),
+			}),
 		});
 	}
 }
