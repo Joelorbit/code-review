@@ -2,30 +2,34 @@
 	"name": "code-review",
 	"version": "2.0.0",
 	"private": true,
-	"description": "GitHub Action that reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask questions.",
+	"description": "AI pull request reviewer for GitHub and the terminal, with Gemini, Groq, or Claude: walkthroughs, line comments with one-click fixes, a binding verdict, and /ask, /review, /help.",
 	"license": "MIT",
 	"type": "module",
+	"bin": {
+		"code-review": "dist/cli.mjs"
+	},
+	"files": [
+		"dist"
+	],
 	"engines": {
 		"node": ">=24"
 	},
 	"scripts": {
-		"build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/index.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+		"build": "rm -rf dist && esbuild index=src/main.ts cli=src/cli.ts --bundle --splitting --platform=node --target=node24 --format=esm --outdir=dist --out-extension:.js=.mjs --chunk-names=chunks/[name]-[hash] --banner:js=\"#!/usr/bin/env node\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check .",
 		"format": "biome check --write .",
 		"test": "vitest run",
 		"check": "npm run lint && npm run typecheck && npm test && npm run build"
 	},
-	"dependencies": {
-		"@anthropic-ai/sdk": "^1.21.0",
-		"@google/genai": "^3.9.0",
-		"zod": "^4.6.7"
-	},
 	"devDependencies": {
+		"@anthropic-ai/sdk": "^1.21.0",
 		"@biomejs/biome": "^2.6.11",
+		"@google/genai": "^3.9.0",
 		"@types/node": "^26.6.12",
 		"esbuild": "^0.28.2",
 		"typescript": "^7.0.2",
-		"vitest": "^5.1.2"
+		"vitest": "^5.1.2",
+		"zod": "^4.6.7"
 	}
 }

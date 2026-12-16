@@ -223,3 +223,41 @@ export function buildChatPrompt(input: ChatInput): string {
 	parts.push(tag("question", { from: input.asker }, input.question), "Answer the question.");
 	return parts.join("\n");
 }
+
+/**
+ * A smaller review prompt for a provider that refused the full one, or null
+ * when nothing more can go. Level 1 drops the file list and imported files;
+ * level 2 also drops the full text of changed files and shortens rules and
+ * issues. The diff itself is never cut: a review of part of a change must not
+ * approve all of it.
+ */
+export function compactReviewInput(input: ReviewInput, level: number): ReviewInput | null {
+	if (level === 1) {
+		if (input.tree.length === 0 && input.related.length === 0) return compactReviewInput(input, 2);
+		return { ...input, tree: [], related: [] };
+	}
+	if (level === 2) {
+		return {
+			...input,
+			tree: [],
+			related: [],
+			files: [],
+			description: input.description.slice(0, 3000),
+			guidelines: input.guidelines.map((g) => ({ path: g.path, content: g.content.slice(0, 6000) })),
+			issues: input.issues.map((i) => ({ ...i, body: i.body.slice(0, 2000) })),
+		};
+	}
+	return null;
+}
+
+/** A smaller question prompt: the diff and thread are halved per level; answers may rest on part of the diff. */
+export function compactChatInput(input: ChatInput, level: number): ChatInput | null {
+	if (level > 4 || input.diff.length < 2000) return null;
+	const keep = Math.max(2000, Math.floor(input.diff.length / 2));
+	return {
+		...input,
+		diff: `${input.diff.slice(0, keep)}\n(diff truncated to fit the model's limit)`,
+		thread: input.thread.slice(-6000),
+		guidelines: input.guidelines.map((g) => ({ path: g.path, content: g.content.slice(0, 6000) })),
+	};
+}

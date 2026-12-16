@@ -1,17 +1,25 @@
 import { appendFileSync, readFileSync } from "node:fs";
-import { aliasesFromTsconfig, askedQuestion, importedFiles, linkedIssues, listableTree } from "./context.js";
-import { commentableLines, isSkippedFile, numberPatch } from "./diff.js";
-import { type ChangedFile, GitHub, GitHubError, type IssueComment, type PullRequest } from "./github.js";
+import { linkedIssues, parseCommand } from "./context.js";
+import { ignoredBy } from "./diff.js";
+import { buildDiff, type Gathered, gatherContext, readGuidelines, reviewable, type Source } from "./gather.js";
+import { GitHub, GitHubError, type IssueComment, type PullRequest } from "./github.js";
 import {
+	API_KEY_ENV,
+	DEFAULT_CONTEXT_CHARS,
+	DEFAULT_EFFORT,
 	DEFAULT_MODEL,
+	EFFORTS,
+	type Effort,
 	generateAnswer,
 	generateReview,
+	PROVIDERS,
 	type Provider,
 	type ProviderOptions,
 	ReviewError,
 } from "./providers.js";
 import {
 	chatBody,
+	helpBody,
 	placeFindings,
 	type ReviewState,
 	readState,
@@ -20,7 +28,7 @@ import {
 	WALKTHROUGH_MARKER,
 	walkthroughBody,
 } from "./report.js";
-import { type LinkedIssue, type SourceFile, verdict } from "./review.js";
+import { type LinkedIssue, verdict } from "./review.js";
 
 /** Read an action input the way GitHub passes it: INPUT_<NAME>. */
 function input(name: string, fallback = ""): string {
@@ -38,7 +46,6 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** People allowed to spend the API quota with /ask. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
@@ -49,56 +56,50 @@ interface Config {
 	guidelinePaths: string[];
 	reviewDrafts: boolean;
 	botLogin: string;
+	ignored: (path: string) => boolean;
+	reviewJob: string;
+}
+
+/** A positive whole number from an input, or the fallback when the input is empty. */
+function count(name: string, fallback: number): number {
+	const raw = input(name);
+	if (!raw) return fallback;
+	const value = Number(raw);
+	if (!Number.isInteger(value) || value <= 0) fail(`${name} must be a positive whole number, not "${raw}".`);
+	return value;
 }
 
 function readConfig(): Config {
-	const effort = input("effort", "high");
-	if (!(EFFORTS as readonly string[]).includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
-	const provider = input("provider", "gemini");
-	if (provider !== "gemini" && provider !== "anthropic") fail("provider must be gemini or anthropic.");
+	const provider = input("provider", "gemini") as Provider;
+	if (!PROVIDERS.includes(provider)) fail(`provider must be one of ${PROVIDERS.join(", ")}.`);
+	const effort = input("effort", DEFAULT_EFFORT[provider]) as Effort;
+	if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
 	const apiKey = input("api-key");
-	if (!apiKey) fail("Set the api-key input from a repository secret (GEMINI_API_KEY or ANTHROPIC_API_KEY).");
+	if (!apiKey)
+		fail(`Set the api-key input from a repository secret, such as \${{ secrets.${API_KEY_ENV[provider]} }}.`);
 	return {
-		options: {
-			provider: provider as Provider,
-			apiKey,
-			model: input("model", DEFAULT_MODEL[provider as Provider]),
-			effort: effort as ProviderOptions["effort"],
-		},
-		maxDiffChars: Number(input("max-diff-chars", "300000")),
-		maxContextChars: Number(input("max-context-chars", "200000")),
+		options: { provider, apiKey, model: input("model", DEFAULT_MODEL[provider]), effort },
+		maxDiffChars: count("max-diff-chars", 300_000),
+		maxContextChars: count("max-context-chars", DEFAULT_CONTEXT_CHARS[provider]),
 		guidelinePaths: input("guidelines", ".github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md")
 			.split(",")
 			.map((p) => p.trim())
 			.filter(Boolean),
 		reviewDrafts: input("review-drafts", "true") !== "false",
 		botLogin: input("bot-login", "github-actions[bot]"),
+		ignored: ignoredBy(input("ignore")),
+		reviewJob: input("review-job", "ai-review"),
 	};
 }
 
-function buildDiff(files: ChangedFile[]): { diff: string; commentable: Map<string, Set<number>> } {
-	const commentable = new Map<string, Set<number>>();
-	const parts: string[] = [];
-	for (const f of files) {
-		const header = `diff --git a/${f.filename} b/${f.filename} (${f.status}, +${f.additions} -${f.deletions})`;
-		if (!f.patch) {
-			parts.push(`${header}\n(binary or too large for GitHub to show)`);
-			continue;
-		}
-		commentable.set(f.filename, commentableLines(f.patch));
-		parts.push(`${header}\n${numberPatch(f.patch)}`);
-	}
-	return { diff: parts.join("\n\n"), commentable };
-}
-
-/** Rules are read from the base branch, so a pull request cannot rewrite its own rules. */
-async function readGuidelines(github: GitHub, pr: PullRequest, paths: string[]): Promise<SourceFile[]> {
-	const guidelines: SourceFile[] = [];
-	for (const path of paths) {
-		const content = await github.fileAt(path, pr.base.ref, pr.base.repo.full_name);
-		if (content) guidelines.push({ path, content: content.slice(0, 60000) });
-	}
-	return guidelines;
+/** Reads the pull request's head commit; rules come from the base branch so a pull request cannot rewrite them. */
+function pullRequestSource(github: GitHub, pr: PullRequest): Source {
+	const headRepo = pr.head.repo?.full_name ?? github.repo;
+	return {
+		read: (path) => github.fileAt(path, pr.head.sha, headRepo),
+		tree: () => github.tree(pr.head.sha, headRepo),
+		readGuideline: (path) => github.fileAt(path, pr.base.ref, pr.base.repo.full_name),
+	};
 }
 
 /** The walkthrough comment this action wrote, ignoring look-alikes posted by people. */
@@ -120,7 +121,6 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 		return;
 	}
 	const sha = pr.head.sha;
-	const headRepo = pr.head.repo?.full_name ?? github.repo;
 
 	const walkthrough = findWalkthrough(await github.issueComments(number), config.botLogin);
 	const state = readState(walkthrough?.body);
@@ -132,16 +132,11 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 		return;
 	}
 
-	const files = (await github.changedFiles(number)).filter((f) => !isSkippedFile(f.filename));
+	const files = reviewable(await github.changedFiles(number), config.ignored);
 	const { diff, commentable } = buildDiff(files);
 	if (diff.length === 0) {
-		console.log("::notice::No reviewable changes (only lock files, build output, or binaries).");
+		console.log("::notice::No reviewable changes (only lock files, build output, binaries, or ignored paths).");
 		return;
-	}
-	if (diff.length > config.maxDiffChars) {
-		fail(
-			`The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split it into smaller pull requests.`,
-		);
 	}
 
 	const saved = stateLine(state, walkthrough?.body);
@@ -149,6 +144,28 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 		if (walkthrough) await github.updateIssueComment(walkthrough.id, body);
 		else await github.createIssueComment(number, body);
 	};
+	if (diff.length > config.maxDiffChars) {
+		// Say so on the pull request; a red check with no reason is the worst outcome.
+		const largest = [...files]
+			.sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions))
+			.slice(0, 5)
+			.map((f) => `- \`${f.filename}\` (+${f.additions} -${f.deletions})`);
+		await writeWalkthrough(
+			[
+				WALKTHROUGH_MARKER,
+				"## 📝 Walkthrough",
+				"",
+				`⚠️ This change is too large to review: the diff is ${diff.length} characters, over the ${config.maxDiffChars} limit.`,
+				"",
+				"Largest files:",
+				...largest,
+				"",
+				'Split the pull request, or skip generated files with the `ignore` input (for example `ignore: "generated/**,*.snap"`).',
+				saved,
+			].join("\n"),
+		);
+		fail(`The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split the pull request.`);
+	}
 	await writeWalkthrough(
 		[WALKTHROUGH_MARKER, "## 📝 Walkthrough", "", `⏳ Reviewing commit \`${sha.slice(0, 7)}\`…`, saved].join("\n"),
 	);
@@ -160,7 +177,7 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 	};
 
 	try {
-		const context = await gatherContext(github, pr, files, headRepo, config);
+		const context = await gatherPullRequest(github, pr, files, config);
 		const { value: result, model } = await generateReview(
 			{
 				title: pr.title,
@@ -198,59 +215,13 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 	}
 }
 
-async function gatherContext(
+async function gatherPullRequest(
 	github: GitHub,
 	pr: PullRequest,
-	files: ChangedFile[],
-	headRepo: string,
+	files: Parameters<typeof gatherContext>[1],
 	config: Config,
-): Promise<{
-	files: SourceFile[];
-	related: SourceFile[];
-	tree: string[];
-	issues: LinkedIssue[];
-	guidelines: SourceFile[];
-}> {
-	const sha = pr.head.sha;
-	let paths: string[] = [];
-	try {
-		paths = await github.tree(sha, headRepo);
-	} catch (error) {
-		console.log(`::warning::Could not list repository files: ${error instanceof Error ? error.message : error}`);
-	}
-	const treeSet = new Set(paths);
-
-	// Full text of changed files gives the reviewer context outside the hunks.
-	let budget = config.maxContextChars;
-	const full: SourceFile[] = [];
-	for (const f of files) {
-		if (f.status === "removed" || !f.patch) continue;
-		const content = await github.fileAt(f.filename, sha, headRepo);
-		if (content === null || content.length > budget) continue;
-		budget -= content.length;
-		full.push({ path: f.filename, content });
-	}
-
-	// Files the changed code imports, so calls into them can be checked.
-	const related: SourceFile[] = [];
-	if (treeSet.size > 0) {
-		const aliases = treeSet.has("tsconfig.json")
-			? aliasesFromTsconfig(await github.fileAt("tsconfig.json", sha, headRepo))
-			: {};
-		const changed = new Set(files.map((f) => f.filename));
-		const wanted = new Set<string>();
-		for (const f of full) for (const path of importedFiles(f.path, f.content, treeSet, aliases)) wanted.add(path);
-		let relatedBudget = Math.min(budget, 120_000);
-		for (const path of wanted) {
-			if (related.length >= 20) break;
-			if (changed.has(path) || isSkippedFile(path)) continue;
-			const content = await github.fileAt(path, sha, headRepo);
-			if (content === null || content.length > relatedBudget) continue;
-			relatedBudget -= content.length;
-			related.push({ path, content });
-		}
-	}
-
+): Promise<Gathered & { issues: LinkedIssue[] }> {
+	const gathered = await gatherContext(pullRequestSource(github, pr), files, config);
 	const issues: LinkedIssue[] = [];
 	for (const link of linkedIssues(`${pr.title}\n${pr.body ?? ""}`, github.repo, pr.number).slice(0, 3)) {
 		const issue = await github.issue(link.number);
@@ -262,14 +233,7 @@ async function gatherContext(
 			closes: link.closes,
 		});
 	}
-
-	return {
-		files: full,
-		related,
-		tree: listableTree(paths),
-		issues,
-		guidelines: await readGuidelines(github, pr, config.guidelinePaths),
-	};
+	return { ...gathered, issues };
 }
 
 async function postReview(
@@ -323,12 +287,12 @@ interface CommentEvent {
 
 async function chat(event: CommentEvent, inline: boolean, config: Config, github: GitHub): Promise<void> {
 	const { comment } = event;
-	const question = askedQuestion(comment.body);
-	if (question === null || comment.user.type === "Bot") return;
+	const command = parseCommand(comment.body);
+	if (command === null || comment.user.type === "Bot") return;
 	const number = inline ? event.pull_request?.number : event.issue?.pull_request ? event.issue.number : undefined;
 	if (!number) return;
 	if (!TRUSTED.has(comment.author_association)) {
-		console.log(`::notice::Ignoring /ask from ${comment.user.login}, who is not a collaborator.`);
+		console.log(`::notice::Ignoring /${command.name} from ${comment.user.login}, who is not a collaborator.`);
 		return;
 	}
 
@@ -336,13 +300,25 @@ async function chat(event: CommentEvent, inline: boolean, config: Config, github
 		if (inline) await github.replyToInlineComment(number, comment.in_reply_to_id ?? comment.id, body);
 		else await github.createIssueComment(number, body);
 	};
+	// A reaction shows the command was seen while the answer is written.
+	await github.react(comment.id, inline, "eyes").catch(() => undefined);
+
+	if (command.name === "help") {
+		await reply(helpBody(config.reviewJob));
+		return;
+	}
+	if (command.name === "review") {
+		await reply(await rerunReview(github, number, config.reviewJob));
+		return;
+	}
+	const question = command.question;
 	if (!question) {
 		await reply("Add a question after `/ask`, for example `/ask why is this a blocker?`");
 		return;
 	}
 
 	const pr = await github.pullRequest(number);
-	const files = (await github.changedFiles(number)).filter((f) => !isSkippedFile(f.filename));
+	const files = reviewable(await github.changedFiles(number), config.ignored);
 	let { diff } = buildDiff(files);
 	if (diff.length > config.maxDiffChars) diff = `${diff.slice(0, config.maxDiffChars)}\n(diff truncated)`;
 
@@ -381,7 +357,7 @@ async function chat(event: CommentEvent, inline: boolean, config: Config, github
 				title: pr.title,
 				description: pr.body ?? "",
 				diff,
-				guidelines: await readGuidelines(github, pr, config.guidelinePaths),
+				guidelines: await readGuidelines(pullRequestSource(github, pr), config.guidelinePaths),
 				previous: state?.findings ?? [],
 				thread,
 				location,
@@ -401,6 +377,33 @@ async function chat(event: CommentEvent, inline: boolean, config: Config, github
 		}
 		throw error;
 	}
+}
+
+/**
+ * Start the review again by re-running the workflow run that holds the review
+ * job, so the required check itself gets the new verdict. A review run inside
+ * the comment workflow would leave the required check untouched.
+ */
+async function rerunReview(github: GitHub, number: number, jobName: string): Promise<string> {
+	const pr = await github.pullRequest(number);
+	const short = pr.head.sha.slice(0, 7);
+	try {
+		for (const run of await github.workflowRuns(pr.head.sha)) {
+			const jobs = await github.runJobs(run.id);
+			if (!jobs.some((job) => job.name === jobName)) continue;
+			if (run.status !== "completed") {
+				return `⏳ The review of commit \`${short}\` is already running: ${run.html_url}`;
+			}
+			await github.rerunWorkflow(run.id);
+			return `🔁 Reviewing commit \`${short}\` again. The walkthrough and the **${jobName}** check update when it finishes.`;
+		}
+	} catch (error) {
+		if (error instanceof GitHubError && (error.status === 403 || error.status === 404)) {
+			return "⚠️ I could not restart the review. Add `actions: write` to the permissions of the chat workflow, or re-run the job from the Checks tab.";
+		}
+		throw error;
+	}
+	return `⚠️ No **${jobName}** run was found for commit \`${short}\`. Push a commit, or check that the review workflow is installed.`;
 }
 
 // ---------------------------------------------------------------- entry

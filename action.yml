@@ -1,11 +1,11 @@
 name: AI pull request review
-description: Reviews pull requests like a senior engineer with Gemini or Claude, approves or requests changes, and answers /ask questions.
+description: Reviews pull requests like a senior engineer with Gemini, Groq, or Claude, approves or requests changes, and answers /ask, /review, and /help commands.
 branding:
   icon: check-circle
   color: green
 inputs:
   provider:
-    description: "AI provider: gemini (free tier available) or anthropic."
+    description: "AI provider: gemini (free tier, large limits), groq (free tier, fast, fits small changes), or anthropic (paid)."
     default: gemini
   api-key:
     description: API key for the provider. Store it as a repository secret.
@@ -14,14 +14,20 @@ inputs:
     description: Token used to read the pull request and post the review.
     default: ${{ github.token }}
   model:
-    description: Model ID. Empty picks the newest stable Gemini Flash model for gemini; claude-opus-5-5 for anthropic.
+    description: Model ID. Empty picks the newest stable Gemini Flash model for gemini, the best production model (openai/gpt-oss-120b) for groq, and claude-opus-5-5 for anthropic.
     default: ""
   effort:
-    description: "Anthropic only. Review depth: low, medium, high, xhigh, or max."
-    default: high
+    description: "Claude and Groq: review depth, low, medium, high, xhigh, or max. Empty means high for Claude and medium for Groq."
+    default: ""
   guidelines:
     description: Comma-separated rule files the change must follow, read from the base branch. Missing files are skipped.
     default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
+  ignore:
+    description: 'Comma- or newline-separated globs of paths not to review, such as "docs/**,*.snap". Lock files, dist/, and binaries are always skipped.'
+    default: ""
+  review-job:
+    description: Name of the job that runs the review; /review re-runs the workflow run that holds it.
+    default: ai-review
   review-drafts:
     description: Review draft pull requests too, so authors get feedback while they work.
     default: "true"
@@ -32,8 +38,8 @@ inputs:
     description: Larger diffs fail and must be split.
     default: "300000"
   max-context-chars:
-    description: Budget for the full text of changed and related files sent as context.
-    default: "200000"
+    description: Budget for the full text of changed and related files sent as context. Empty means 200000, or 24000 for groq. Context is dropped automatically when a provider refuses a prompt as too large.
+    default: ""
 outputs:
   verdict:
     description: APPROVE or REQUEST_CHANGES.

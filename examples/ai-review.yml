@@ -24,3 +24,4 @@ jobs:
       - uses: Joelorbit/code-review@v2
         with:
           api-key: ${{ secrets.GEMINI_API_KEY }}
+          # ignore: "docs/**,*.snap"   # paths not worth reviewing
