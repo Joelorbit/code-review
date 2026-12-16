@@ -3,7 +3,7 @@
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Joelorbit/code-review/v2/setup.sh)
 #
-# Options: --provider gemini|anthropic   --repo OWNER/REPO   --yes (no questions)
+# Options: --provider gemini|groq|anthropic   --repo OWNER/REPO   --yes (no questions)
 #
 # It stores the API key as a repository secret, lets workflows approve pull
 # requests, and writes .github/workflows/ai-review.yml, ai-chat.yml, and a rules
@@ -45,17 +45,19 @@ main() {
 			provider=gemini
 		else
 			echo "Which AI should review?"
-			echo "  1) Gemini: free tier, no card needed (recommended)"
-			echo "  2) Claude: paid Anthropic API key, deepest reviews"
+			echo "  1) Gemini: free, no card needed, large limits (recommended)"
+			echo "  2) Groq: free, very fast; the free tier fits small pull requests"
+			echo "  3) Claude: paid Anthropic API key, deepest reviews"
 			local choice
-			read -r -p "Choose 1 or 2 [1]: " choice
-			case "${choice:-1}" in 2) provider=anthropic ;; *) provider=gemini ;; esac
+			read -r -p "Choose 1, 2, or 3 [1]: " choice
+			case "${choice:-1}" in 2) provider=groq ;; 3) provider=anthropic ;; *) provider=gemini ;; esac
 		fi
 	fi
 	case "$provider" in
 	gemini) secret=GEMINI_API_KEY; key_url="https://aistudio.google.com/apikey" ;;
+	groq) secret=GROQ_API_KEY; key_url="https://console.groq.com/keys" ;;
 	anthropic) secret=ANTHROPIC_API_KEY; key_url="https://console.anthropic.com/settings/keys" ;;
-	*) die "--provider must be gemini or anthropic." ;;
+	*) die "--provider must be gemini, groq, or anthropic." ;;
 	esac
 
 	# 1. The API key, stored as a secret. It never touches disk or the command line.
@@ -87,10 +89,10 @@ main() {
 	mkdir -p .github/workflows
 	fetch "${raw}/ai-review.yml" .github/workflows/ai-review.yml
 	fetch "${raw}/ai-chat.yml" .github/workflows/ai-chat.yml
-	if [ "$provider" = anthropic ]; then
+	if [ "$provider" != gemini ]; then
 		local f text
 		local from='          api-key: ${{ secrets.GEMINI_API_KEY }}'
-		local to=$'          provider: anthropic\n          api-key: ${{ secrets.ANTHROPIC_API_KEY }}'
+		local to="          provider: ${provider}"$'\n'"          api-key: \${{ secrets.${secret} }}"
 		for f in .github/workflows/ai-review.yml .github/workflows/ai-chat.yml; do
 			text="$(<"$f")"
 			printf '%s\n' "${text//"$from"/"$to"}" >"$f"

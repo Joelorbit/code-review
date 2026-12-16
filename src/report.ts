@@ -343,8 +343,9 @@ const same = (text: string) => text;
 export const PLAIN: Paint = { bold: same, dim: same, red: same, yellow: same, green: same, cyan: same };
 
 function indent(text: string, by: string): string {
+	// Keep the first line's indentation: it matters in code.
 	return text
-		.trim()
+		.replace(/^\n+|\s+$/g, "")
 		.split("\n")
 		.map((line) => `${by}${line}`)
 		.join("\n");

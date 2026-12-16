@@ -7,28 +7,52 @@ import {
 	buildPrompt,
 	CHAT_SYSTEM_PROMPT,
 	type ChatInput,
+	compactChatInput,
+	compactReviewInput,
 	type ReviewInput,
 	ReviewResult,
 	SYSTEM_PROMPT,
 } from "./review.js";
 
-export type Provider = "gemini" | "anthropic";
+export const PROVIDERS = ["gemini", "anthropic", "groq"] as const;
+export type Provider = (typeof PROVIDERS)[number];
 
 export const DEFAULT_MODEL: Record<Provider, string> = {
 	// Empty means: pick the newest stable Flash model the key can use.
 	gemini: "",
 	anthropic: "claude-opus-5-5",
+	// Empty means: pick the best production model the key can use.
+	groq: "",
 };
+
+/** Environment variable or repository secret that holds each provider's key. */
+export const API_KEY_ENV: Record<Provider, string> = {
+	gemini: "GEMINI_API_KEY",
+	anthropic: "ANTHROPIC_API_KEY",
+	groq: "GROQ_API_KEY",
+};
+
+/** Default effort: deep for Claude; moderate for Groq, whose free tier has few tokens per minute. */
+export const DEFAULT_EFFORT: Record<Provider, Effort> = { gemini: "high", anthropic: "high", groq: "medium" };
+
+/** Characters of full-file context to send by default. Groq's free tier allows about 8,000 tokens a minute. */
+export const DEFAULT_CONTEXT_CHARS: Record<Provider, number> = { gemini: 200_000, anthropic: 200_000, groq: 24_000 };
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
 
 export interface ProviderOptions {
 	provider: Provider;
 	apiKey: string;
 	model: string;
-	effort: "low" | "medium" | "high" | "xhigh" | "max";
+	effort: Effort;
 }
 
 /** A failure the person running the workflow can fix; shown without a stack trace. */
 export class ReviewError extends Error {}
+
+/** The request was more than the provider accepts at once; a smaller prompt may pass. */
+export class TooLargeError extends ReviewError {}
 
 export interface Generation<T> {
 	value: T;
@@ -36,15 +60,47 @@ export interface Generation<T> {
 	model: string;
 }
 
-export function generateReview(input: ReviewInput, options: ProviderOptions): Promise<Generation<ReviewResult>> {
-	return generate(
-		{ system: SYSTEM_PROMPT, prompt: buildPrompt(input), schema: ReviewResult, maxTokens: 32000 },
-		options,
-	);
+const TOO_LARGE_ADVICE =
+	"Split the pull request, or use a provider with a larger limit (Gemini's free tier, or a paid Groq or Anthropic plan).";
+
+/**
+ * Review the change. When the provider refuses the prompt as too large, try
+ * again with less surrounding context; the diff itself is always sent whole.
+ */
+export async function generateReview(input: ReviewInput, options: ProviderOptions): Promise<Generation<ReviewResult>> {
+	let current = input;
+	for (let level = 1; ; level++) {
+		try {
+			const result = await generate(
+				{ system: SYSTEM_PROMPT, prompt: buildPrompt(current), schema: ReviewResult, maxTokens: 32000 },
+				options,
+			);
+			if (level === 1) return result;
+			const note = current.files.length === 0 ? "diff only" : "without the file list and imported files";
+			return { ...result, model: `${result.model} (${note}, to fit the provider's limit)` };
+		} catch (error) {
+			if (!(error instanceof TooLargeError)) throw error;
+			const smaller = compactReviewInput(input, level);
+			if (!smaller) throw new ReviewError(`${error.message} Even the diff alone is too large. ${TOO_LARGE_ADVICE}`);
+			console.log(`${error.message} Retrying with less context.`);
+			current = smaller;
+		}
+	}
 }
 
-export function generateAnswer(input: ChatInput, options: ProviderOptions): Promise<Generation<string>> {
-	return generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(input), maxTokens: 8000 }, options);
+export async function generateAnswer(input: ChatInput, options: ProviderOptions): Promise<Generation<string>> {
+	let current = input;
+	for (let level = 1; ; level++) {
+		try {
+			return await generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(current), maxTokens: 8000 }, options);
+		} catch (error) {
+			if (!(error instanceof TooLargeError)) throw error;
+			const smaller = compactChatInput(current, level);
+			if (!smaller) throw new ReviewError(`${error.message} ${TOO_LARGE_ADVICE}`);
+			console.log(`${error.message} Retrying with a shorter diff.`);
+			current = smaller;
+		}
+	}
 }
 
 interface Request<T> {
@@ -56,6 +112,7 @@ interface Request<T> {
 }
 
 async function generate<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
+	if (options.provider === "groq") return withGroq(request, options);
 	return options.provider === "gemini" ? withGemini(request, options) : withClaude(request, options);
 }
 
@@ -151,6 +208,9 @@ async function askGemini<T>(ai: GoogleGenAI, model: string, request: Request<T>)
 		if (status === 401 || status === 403 || /API_KEY_INVALID/.test(String(error))) {
 			throw new ReviewError(`Gemini rejected the API key (${status}). Check the GEMINI_API_KEY secret.`);
 		}
+		if (status === 400 && /exceeds the maximum number of tokens|input token count|too long/i.test(String(error))) {
+			throw new TooLargeError(`The prompt is too large for Gemini ${model}.`);
+		}
 		if (status === 400 || status === 404) {
 			return { ok: false, problem: `Gemini rejected the request for ${model} (${status}).`, retry: false };
 		}
@@ -212,6 +272,9 @@ async function withClaude<T>(request: Request<T>, options: ProviderOptions): Pro
 	} catch (error) {
 		if (error instanceof Anthropic.AuthenticationError) throw new ReviewError("The Anthropic API key was rejected.");
 		if (error instanceof Anthropic.RateLimitError) throw new ReviewError("Anthropic rate limit reached. Re-run later.");
+		if (error instanceof Anthropic.BadRequestError && /prompt is too long/i.test(error.message)) {
+			throw new TooLargeError(`The prompt is too long for ${options.model}.`);
+		}
 		throw error;
 	}
 }
@@ -219,4 +282,202 @@ async function withClaude<T>(request: Request<T>, options: ProviderOptions): Pro
 function checkStop(reason: string | null): void {
 	if (reason === "refusal") throw new ReviewError("The model declined to answer for this change.");
 	if (reason === "max_tokens") throw new ReviewError("The answer was cut off at the output limit. Re-run the job.");
+}
+
+// ---------------------------------------------------------------- Groq
+
+const GROQ_API = process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1";
+
+/** Production models, best reviewer first. */
+const GROQ_PREFERRED = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"];
+
+/** The preferred models the key can use, best first. */
+export function groqCandidates(available: string[]): string[] {
+	const ids = new Set(available);
+	return GROQ_PREFERRED.filter((id) => ids.has(id));
+}
+
+/** Models that follow a JSON schema exactly (strict structured outputs). */
+function groqStrict(model: string): boolean {
+	return /^openai\/gpt-oss-(20b|120b)$/.test(model) || model.startsWith("qwen/");
+}
+
+/** Groq's strict mode takes plain schemas: no $schema key and no numeric bounds. */
+export function groqSchema(schema: unknown): unknown {
+	if (Array.isArray(schema)) return schema.map(groqSchema);
+	if (schema === null || typeof schema !== "object") return schema;
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(schema)) {
+		if (key === "$schema" || key === "minimum" || key === "maximum") continue;
+		out[key] = groqSchema(value);
+	}
+	return out;
+}
+
+/** "Limit 8000, Requested 12345" from Groq's size error, when present. */
+export function groqTokenLimit(message: string): { limit: number; requested: number } | null {
+	const match = /Limit (\d+), Requested (\d+)/i.exec(message);
+	return match ? { limit: Number(match[1]), requested: Number(match[2]) } : null;
+}
+
+const GROQ_EFFORT: Record<Effort, "low" | "medium" | "high"> = {
+	low: "low",
+	medium: "medium",
+	high: "high",
+	xhigh: "high",
+	max: "high",
+};
+
+interface GroqError {
+	status: number;
+	message: string;
+	retryAfter: number;
+}
+
+async function groqFetch(
+	path: string,
+	apiKey: string,
+	body?: unknown,
+): Promise<{ ok: true; json: unknown } | GroqError> {
+	const response = await fetch(`${GROQ_API}${path}`, {
+		method: body ? "POST" : "GET",
+		headers: { Authorization: `Bearer ${apiKey}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+		body: body ? JSON.stringify(body) : undefined,
+	});
+	const text = await response.text();
+	if (response.ok) return { ok: true, json: JSON.parse(text) };
+	let message = text.slice(0, 500);
+	try {
+		message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? message;
+	} catch {
+		// Not JSON: keep the text.
+	}
+	return { status: response.status, message, retryAfter: Number(response.headers.get("retry-after") ?? "") || 0 };
+}
+
+async function groqModels(apiKey: string, requested: string): Promise<string[]> {
+	if (requested) return [requested];
+	const result = await groqFetch("/models", apiKey);
+	if (!("ok" in result)) {
+		if (result.status === 401 || result.status === 403) {
+			throw new ReviewError("Groq rejected the API key. Check GROQ_API_KEY.");
+		}
+		throw new ReviewError(`Could not list Groq models (${result.status}): ${result.message}`);
+	}
+	const ids = ((result.json as { data?: { id: string }[] }).data ?? []).map((m) => m.id);
+	const candidates = groqCandidates(ids).slice(0, 2);
+	if (candidates.length === 0) {
+		throw new ReviewError(`None of ${GROQ_PREFERRED.join(", ")} is available to this Groq key. Set the model.`);
+	}
+	return candidates;
+}
+
+/** Longest wait for a per-minute limit to reset; longer waits mean a daily limit. */
+const GROQ_MAX_WAIT_S = 70;
+
+async function withGroq<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
+	const models = await groqModels(options.apiKey, options.model);
+	let lastProblem = "";
+	for (const model of models) {
+		console.log(`Using Groq model ${model}.`);
+		let maxOut = Math.min(request.maxTokens, 8192);
+		let effort = GROQ_EFFORT[options.effort];
+		for (let attempt = 0; attempt < 4; attempt++) {
+			const strict = request.schema !== undefined && groqStrict(model);
+			const system =
+				request.schema && !strict
+					? `${request.system}\n\nAnswer with one JSON object that matches this JSON schema:\n${JSON.stringify(groqSchema(z.toJSONSchema(request.schema)))}`
+					: request.system;
+			const result = await groqFetch("/chat/completions", options.apiKey, {
+				model,
+				messages: [
+					{ role: "system", content: system },
+					{ role: "user", content: request.prompt },
+				],
+				max_completion_tokens: maxOut,
+				...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : {}),
+				...(request.schema
+					? strict
+						? {
+								response_format: {
+									type: "json_schema",
+									json_schema: {
+										name: "review",
+										strict: true,
+										schema: groqSchema(z.toJSONSchema(request.schema)),
+									},
+								},
+							}
+						: { response_format: { type: "json_object" } }
+					: {}),
+			});
+
+			if (!("ok" in result)) {
+				const { status, message } = result;
+				if (status === 401 || status === 403) throw new ReviewError("Groq rejected the API key. Check GROQ_API_KEY.");
+				const size = groqTokenLimit(message);
+				if (status === 413 || /request too large|context.length|too many tokens/i.test(message)) {
+					// The reservation for the answer counts against the limit too: shrink it first.
+					const prompt = size ? size.requested - maxOut : Number.POSITIVE_INFINITY;
+					const room = size ? size.limit - prompt - 300 : 0;
+					if (room >= 2000 && room < maxOut) {
+						maxOut = room;
+						if (room < 4000) effort = "low";
+						continue;
+					}
+					throw new TooLargeError(
+						size
+							? `The prompt is too large for Groq ${model}: about ${prompt} tokens, limit ${size.limit} per minute.`
+							: `The prompt is too large for Groq ${model}.`,
+					);
+				}
+				if (status === 429) {
+					if (result.retryAfter > GROQ_MAX_WAIT_S) {
+						throw new ReviewError(
+							`Groq's limit for ${model} is used up for now (try again in ${Math.ceil(result.retryAfter / 60)} min). ${message}`,
+						);
+					}
+					const wait = Math.max(5, result.retryAfter || 20);
+					lastProblem = `Groq ${model} is over its rate limit.`;
+					console.log(`${lastProblem} Retrying in ${wait} s.`);
+					await sleep(wait * 1000);
+					continue;
+				}
+				if (status === 400 && /json|schema/i.test(message) && attempt === 0) {
+					lastProblem = `Groq ${model} returned an answer that did not match the schema.`;
+					continue;
+				}
+				lastProblem = `Groq ${model} failed (${status}): ${message}`;
+				if (status >= 500) {
+					await sleep(RETRY_DELAYS_MS[0] ?? 10_000);
+					continue;
+				}
+				break;
+			}
+
+			const choice = (result.json as { choices?: { message?: { content?: string }; finish_reason?: string }[] })
+				.choices?.[0];
+			const text = choice?.message?.content?.trim();
+			if (choice?.finish_reason === "length") {
+				lastProblem = `Groq ${model}'s answer was cut off at ${maxOut} tokens.`;
+				break;
+			}
+			if (!text) {
+				lastProblem = `Groq ${model} returned no answer.`;
+				continue;
+			}
+			if (!request.schema) return { value: text as T, model };
+			let json: unknown;
+			try {
+				json = JSON.parse(text);
+			} catch {
+				lastProblem = `Groq ${model} returned malformed JSON.`;
+				continue;
+			}
+			const parsed = request.schema.safeParse(json);
+			if (parsed.success) return { value: parsed.data, model };
+			lastProblem = `Groq ${model}'s answer had the wrong shape.`;
+		}
+	}
+	throw new ReviewError(`${lastProblem} Re-run later.`);
 }

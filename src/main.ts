@@ -4,9 +4,15 @@ import { ignoredBy } from "./diff.js";
 import { buildDiff, type Gathered, gatherContext, readGuidelines, reviewable, type Source } from "./gather.js";
 import { GitHub, GitHubError, type IssueComment, type PullRequest } from "./github.js";
 import {
+	API_KEY_ENV,
+	DEFAULT_CONTEXT_CHARS,
+	DEFAULT_EFFORT,
 	DEFAULT_MODEL,
+	EFFORTS,
+	type Effort,
 	generateAnswer,
 	generateReview,
+	PROVIDERS,
 	type Provider,
 	type ProviderOptions,
 	ReviewError,
@@ -40,7 +46,6 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** People allowed to spend the API quota with /ask. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
@@ -55,22 +60,27 @@ interface Config {
 	reviewJob: string;
 }
 
+/** A positive whole number from an input, or the fallback when the input is empty. */
+function count(name: string, fallback: number): number {
+	const raw = input(name);
+	if (!raw) return fallback;
+	const value = Number(raw);
+	if (!Number.isInteger(value) || value <= 0) fail(`${name} must be a positive whole number, not "${raw}".`);
+	return value;
+}
+
 function readConfig(): Config {
-	const effort = input("effort", "high");
-	if (!(EFFORTS as readonly string[]).includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
-	const provider = input("provider", "gemini");
-	if (provider !== "gemini" && provider !== "anthropic") fail("provider must be gemini or anthropic.");
+	const provider = input("provider", "gemini") as Provider;
+	if (!PROVIDERS.includes(provider)) fail(`provider must be one of ${PROVIDERS.join(", ")}.`);
+	const effort = input("effort", DEFAULT_EFFORT[provider]) as Effort;
+	if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
 	const apiKey = input("api-key");
-	if (!apiKey) fail("Set the api-key input from a repository secret (GEMINI_API_KEY or ANTHROPIC_API_KEY).");
+	if (!apiKey)
+		fail(`Set the api-key input from a repository secret, such as \${{ secrets.${API_KEY_ENV[provider]} }}.`);
 	return {
-		options: {
-			provider: provider as Provider,
-			apiKey,
-			model: input("model", DEFAULT_MODEL[provider as Provider]),
-			effort: effort as ProviderOptions["effort"],
-		},
-		maxDiffChars: Number(input("max-diff-chars", "300000")),
-		maxContextChars: Number(input("max-context-chars", "200000")),
+		options: { provider, apiKey, model: input("model", DEFAULT_MODEL[provider]), effort },
+		maxDiffChars: count("max-diff-chars", 300_000),
+		maxContextChars: count("max-context-chars", DEFAULT_CONTEXT_CHARS[provider]),
 		guidelinePaths: input("guidelines", ".github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md")
 			.split(",")
 			.map((p) => p.trim())
@@ -128,17 +138,34 @@ async function review(number: number, config: Config, github: GitHub): Promise<v
 		console.log("::notice::No reviewable changes (only lock files, build output, binaries, or ignored paths).");
 		return;
 	}
-	if (diff.length > config.maxDiffChars) {
-		fail(
-			`The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split it into smaller pull requests.`,
-		);
-	}
 
 	const saved = stateLine(state, walkthrough?.body);
 	const writeWalkthrough = async (body: string) => {
 		if (walkthrough) await github.updateIssueComment(walkthrough.id, body);
 		else await github.createIssueComment(number, body);
 	};
+	if (diff.length > config.maxDiffChars) {
+		// Say so on the pull request; a red check with no reason is the worst outcome.
+		const largest = [...files]
+			.sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions))
+			.slice(0, 5)
+			.map((f) => `- \`${f.filename}\` (+${f.additions} -${f.deletions})`);
+		await writeWalkthrough(
+			[
+				WALKTHROUGH_MARKER,
+				"## 📝 Walkthrough",
+				"",
+				`⚠️ This change is too large to review: the diff is ${diff.length} characters, over the ${config.maxDiffChars} limit.`,
+				"",
+				"Largest files:",
+				...largest,
+				"",
+				'Split the pull request, or skip generated files with the `ignore` input (for example `ignore: "generated/**,*.snap"`).',
+				saved,
+			].join("\n"),
+		);
+		fail(`The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split the pull request.`);
+	}
 	await writeWalkthrough(
 		[WALKTHROUGH_MARKER, "## 📝 Walkthrough", "", `⏳ Reviewing commit \`${sha.slice(0, 7)}\`…`, saved].join("\n"),
 	);

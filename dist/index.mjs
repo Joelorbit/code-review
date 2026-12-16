@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
 import {
+  API_KEY_ENV,
+  DEFAULT_CONTEXT_CHARS,
+  DEFAULT_EFFORT,
   DEFAULT_MODEL,
+  EFFORTS,
+  PROVIDERS,
   ReviewError,
   WALKTHROUGH_MARKER,
   buildDiff,
@@ -20,7 +25,7 @@ import {
   reviewable,
   verdict,
   walkthroughBody
-} from "./chunks/chunk-BHNQXWNX.mjs";
+} from "./chunks/chunk-IPZ5R7AZ.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -185,24 +190,26 @@ function fail(message) {
   console.log(`::error::${message}`);
   process.exit(1);
 }
-var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var TRUSTED = /* @__PURE__ */ new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+function count(name, fallback) {
+  const raw = input(name);
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) fail(`${name} must be a positive whole number, not "${raw}".`);
+  return value;
+}
 function readConfig() {
-  const effort = input("effort", "high");
-  if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
   const provider = input("provider", "gemini");
-  if (provider !== "gemini" && provider !== "anthropic") fail("provider must be gemini or anthropic.");
+  if (!PROVIDERS.includes(provider)) fail(`provider must be one of ${PROVIDERS.join(", ")}.`);
+  const effort = input("effort", DEFAULT_EFFORT[provider]);
+  if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
   const apiKey = input("api-key");
-  if (!apiKey) fail("Set the api-key input from a repository secret (GEMINI_API_KEY or ANTHROPIC_API_KEY).");
+  if (!apiKey)
+    fail(`Set the api-key input from a repository secret, such as \${{ secrets.${API_KEY_ENV[provider]} }}.`);
   return {
-    options: {
-      provider,
-      apiKey,
-      model: input("model", DEFAULT_MODEL[provider]),
-      effort
-    },
-    maxDiffChars: Number(input("max-diff-chars", "300000")),
-    maxContextChars: Number(input("max-context-chars", "200000")),
+    options: { provider, apiKey, model: input("model", DEFAULT_MODEL[provider]), effort },
+    maxDiffChars: count("max-diff-chars", 3e5),
+    maxContextChars: count("max-context-chars", DEFAULT_CONTEXT_CHARS[provider]),
     guidelinePaths: input("guidelines", ".github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md").split(",").map((p) => p.trim()).filter(Boolean),
     reviewDrafts: input("review-drafts", "true") !== "false",
     botLogin: input("bot-login", "github-actions[bot]"),
@@ -245,16 +252,29 @@ async function review(number, config, github) {
     console.log("::notice::No reviewable changes (only lock files, build output, binaries, or ignored paths).");
     return;
   }
-  if (diff.length > config.maxDiffChars) {
-    fail(
-      `The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split it into smaller pull requests.`
-    );
-  }
   const saved = stateLine(state, walkthrough?.body);
   const writeWalkthrough = async (body) => {
     if (walkthrough) await github.updateIssueComment(walkthrough.id, body);
     else await github.createIssueComment(number, body);
   };
+  if (diff.length > config.maxDiffChars) {
+    const largest = [...files].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions)).slice(0, 5).map((f) => `- \`${f.filename}\` (+${f.additions} -${f.deletions})`);
+    await writeWalkthrough(
+      [
+        WALKTHROUGH_MARKER,
+        "## \u{1F4DD} Walkthrough",
+        "",
+        `\u26A0\uFE0F This change is too large to review: the diff is ${diff.length} characters, over the ${config.maxDiffChars} limit.`,
+        "",
+        "Largest files:",
+        ...largest,
+        "",
+        'Split the pull request, or skip generated files with the `ignore` input (for example `ignore: "generated/**,*.snap"`).',
+        saved
+      ].join("\n")
+    );
+    fail(`The diff is ${diff.length} characters, over the ${config.maxDiffChars} limit. Split the pull request.`);
+  }
   await writeWalkthrough(
     [WALKTHROUGH_MARKER, "## \u{1F4DD} Walkthrough", "", `\u23F3 Reviewing commit \`${sha.slice(0, 7)}\`\u2026`, saved].join("\n")
   );

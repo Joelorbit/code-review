@@ -164,3 +164,12 @@ describe("helpBody", () => {
 		for (const command of ["/ask", "/review", "/help", "**ai-review**"]) expect(body).toContain(command);
 	});
 });
+
+describe("textReport fixes", () => {
+	it("keeps the indentation of the first fix line", () => {
+		const finding = { ...result.findings[1], fix: "  map.set(key, value);" } as ReviewResult["findings"][number];
+		expect(textReport({ ...result, findings: [finding] }, "REQUEST_CHANGES", "m")).toContain(
+			"+   map.set(key, value);",
+		);
+	});
+});

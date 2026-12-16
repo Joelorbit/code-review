@@ -1,6 +1,6 @@
 # code-review
 
-A free AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer, comments on the exact lines with problems, offers one-click fixes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with Google Gemini's free tier by default, or with Claude.
+A free AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer, comments on the exact lines with problems, offers one-click fixes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with Google Gemini or Groq, both free, or with Claude.
 
 ```
 Open a pull request ──▶ walkthrough + line comments + one-click fixes ──▶ ✅ approve  or  ❌ request changes
@@ -15,7 +15,17 @@ In your repository's folder, with the [GitHub CLI](https://cli.github.com) signe
 bash <(curl -fsSL https://raw.githubusercontent.com/Joelorbit/code-review/v2/setup.sh)
 ```
 
-It asks for a free Gemini key (get one at https://aistudio.google.com/apikey, no card needed) and stores it as a repository secret, lets workflows approve pull requests, and writes the workflows and a rules file. Then commit, push, and open a pull request. Prefer Claude? Add `--provider anthropic`.
+It asks which AI to use and for its key, stores the key as a repository secret, lets workflows approve pull requests, and writes the workflows and a rules file. Then commit, push, and open a pull request. Skip the question with `--provider gemini`, `--provider groq`, or `--provider anthropic`.
+
+## Which AI to pick
+
+| Provider           | Cost               | Get a key                                   | Good for                                                                                                                                                                                                                                                                             |
+| ------------------ | ------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gemini` (default) | Free tier, no card | https://aistudio.google.com/apikey          | Most repositories. Its free tier allows big prompts, so the reviewer reads whole files and their imports.                                                                                                                                                                            |
+| `groq`             | Free tier, no card | https://console.groq.com/keys               | Very fast answers. The free tier allows only about 8,000 tokens a minute, so it fits small pull requests; for bigger ones the reviewer drops context automatically, and a diff too big on its own fails with a clear message. Groq's paid Developer plan raises it to about 250,000. |
+| `anthropic`        | Paid               | https://console.anthropic.com/settings/keys | The deepest reviews, for code where a missed bug is expensive.                                                                                                                                                                                                                       |
+
+Free tiers change; check each provider's limits page for today's numbers.
 
 The [manual setup](#manual-setup) lists the same steps.
 
@@ -49,7 +59,7 @@ The [manual setup](#manual-setup) lists the same steps.
 The same reviewer works on your machine with Node.js 24 or newer. It reviews everything on your branch since the base branch, committed or not, including new files.
 
 ```bash
-export GEMINI_API_KEY=...            # or ANTHROPIC_API_KEY
+export GEMINI_API_KEY=...            # or GROQ_API_KEY, or ANTHROPIC_API_KEY
 npx -y github:Joelorbit/code-review#v2
 ```
 
@@ -118,31 +128,34 @@ Keep `ai-chat.yml` separate from `ai-review.yml`. A comment event would otherwis
 
 ## Inputs
 
-| Input               | Default                                                      | Meaning                                                           |
-| ------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `api-key`           | (required)                                                   | API key for the provider.                                         |
-| `provider`          | `gemini`                                                     | `gemini` or `anthropic`.                                          |
-| `model`             | newest Gemini Flash, or `claude-opus-5-5`                    | Model ID for the provider.                                        |
-| `effort`            | `high`                                                       | Anthropic only: `low`, `medium`, `high`, `xhigh`, or `max`.       |
-| `guidelines`        | `.github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md` | Rule files, read from the base branch. Missing files are skipped. |
-| `ignore`            | (none)                                                       | Comma- or newline-separated globs of paths not to review.         |
-| `review-drafts`     | `true`                                                       | Review drafts too, so authors get feedback while they work.       |
-| `review-job`        | `ai-review`                                                  | Name of the review job that `/review` re-runs.                    |
-| `github-token`      | `github.token`                                               | Token that reads the pull request and posts the review.           |
-| `bot-login`         | `github-actions[bot]`                                        | Account that posts the reviews; change it with a different token. |
-| `max-diff-chars`    | `300000`                                                     | Larger diffs fail and must be split.                              |
-| `max-context-chars` | `200000`                                                     | Budget for the full text of changed and related files.            |
+| Input               | Default                                                       | Meaning                                                           |
+| ------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `api-key`           | (required)                                                    | API key for the provider.                                         |
+| `provider`          | `gemini`                                                      | `gemini` or `anthropic`.                                          |
+| `model`             | newest Gemini Flash, `openai/gpt-oss-120b`, `claude-opus-5-5` | Model ID for the provider.                                        |
+| `effort`            | `high` (Groq: `medium`)                                       | Claude and Groq: `low`, `medium`, `high`, `xhigh`, or `max`.      |
+| `guidelines`        | `.github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md`  | Rule files, read from the base branch. Missing files are skipped. |
+| `ignore`            | (none)                                                        | Comma- or newline-separated globs of paths not to review.         |
+| `review-drafts`     | `true`                                                        | Review drafts too, so authors get feedback while they work.       |
+| `review-job`        | `ai-review`                                                   | Name of the review job that `/review` re-runs.                    |
+| `github-token`      | `github.token`                                                | Token that reads the pull request and posts the review.           |
+| `bot-login`         | `github-actions[bot]`                                         | Account that posts the reviews; change it with a different token. |
+| `max-diff-chars`    | `300000`                                                      | Larger diffs fail and must be split.                              |
+| `max-context-chars` | `200000` (Groq: `24000`)                                      | Budget for the full text of changed and related files.            |
 
 Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 
-To use Claude, store `ANTHROPIC_API_KEY`, set `provider: anthropic`, and pass `api-key: ${{ secrets.ANTHROPIC_API_KEY }}`.
+To use Groq or Claude, store `GROQ_API_KEY` or `ANTHROPIC_API_KEY`, set `provider: groq` or `provider: anthropic`, and pass `api-key: ${{ secrets.GROQ_API_KEY }}` or `api-key: ${{ secrets.ANTHROPIC_API_KEY }}`.
 
 ## Limits
 
 - An automated reviewer can be wrong in both directions. A person should still read migrations, security-sensitive code, and anything the review marks as unclear.
 - Pull requests from forks get no secrets, so the review cannot run on them.
 - Only collaborators can use the chat commands, so strangers cannot spend the API quota.
-- Gemini's free tier limits requests per day. When Gemini is busy or over its limit, the action retries twice and then tries a second Flash model; if all fail, the check stays red until you re-run it or comment `/review`.
+- Free tiers limit requests per day. When Gemini or Groq is busy or over a per-minute limit, the action waits and retries, then tries a second model; if all fail, the check stays red and the walkthrough says why, until you re-run it or comment `/review`.
+- When a provider refuses a prompt as too large, the review is retried without the file list and imported files, then with the diff only, and the footer says so. The diff itself is never cut: a review of part of a change must not approve all of it.
+- A pull request whose diff is over `max-diff-chars` is not reviewed; the walkthrough lists its largest files and suggests `ignore` or splitting it.
+- The command line never sends files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) and warns about them.
 - Related files are found for JavaScript, TypeScript, and Python imports, including `tsconfig.json` path aliases.
 
 ## Development

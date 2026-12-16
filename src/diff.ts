@@ -149,3 +149,11 @@ export function splitGitDiff(diff: string): FilePatch[] {
 	for (const f of files) if (f.patch?.endsWith("\n")) f.patch = f.patch.replace(/\n+$/, "");
 	return files;
 }
+
+/** Files that usually hold secrets; never send their contents anywhere. Examples and templates are fine. */
+const SECRET_FILE =
+	/(^|\/)(\.env(\.(?!example$|sample$|template$|dist$)[\w.-]+)?|\.npmrc|\.netrc|\.pypirc|credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|key|p12|pfx|keystore|jks))$/i;
+
+export function isSecretFile(path: string): boolean {
+	return SECRET_FILE.test(path);
+}

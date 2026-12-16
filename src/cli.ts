@@ -10,33 +10,49 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ignoredBy, splitGitDiff } from "./diff.js";
+import { ignoredBy, isSecretFile, isSkippedFile, splitGitDiff } from "./diff.js";
 import { buildDiff, gatherContext, reviewable, type Source } from "./gather.js";
-import { DEFAULT_MODEL, generateReview, type Provider, ReviewError } from "./providers.js";
+import {
+	API_KEY_ENV,
+	DEFAULT_CONTEXT_CHARS,
+	DEFAULT_EFFORT,
+	DEFAULT_MODEL,
+	EFFORTS,
+	type Effort,
+	generateReview,
+	PROVIDERS,
+	type Provider,
+	ReviewError,
+} from "./providers.js";
 import { COLOR, PLAIN, textReport } from "./report.js";
 import { verdict } from "./review.js";
 
-const HELP = `Review your local changes with Gemini (free) or Claude before you open a pull request.
+const HELP = `Review your local changes with Gemini or Groq (both have free tiers) or Claude before you open a pull request.
 
 Usage: code-review [options]
 
 Options:
   --base <ref>        Branch to compare with. Default: the remote's default branch, main, or master.
   --staged            Review only staged changes (for a pre-commit hook).
-  --provider <name>   gemini or anthropic. Default: whichever key is set, Gemini first.
-  --model <id>        Model ID. Default: newest Gemini Flash, or claude-opus-5-5.
-  --effort <level>    Anthropic only: low, medium, high, xhigh, or max. Default: high.
+  --provider <name>   gemini, groq, or anthropic. Default: whichever key is set, in that order.
+  --model <id>        Model ID. Default: newest Gemini Flash, openai/gpt-oss-120b on Groq, or claude-opus-5-5.
+  --effort <level>    Claude and Groq: low, medium, high, xhigh, or max. Default: high (Groq: medium).
   --ignore <globs>    Comma-separated paths to skip, such as "docs/**,*.snap".
   --guidelines <list> Comma-separated rule files. Default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
   --json              Print the review as JSON.
   --no-fail           Exit 0 even when there are blockers.
   -h, --help          Show this help.
 
-Keys: set GEMINI_API_KEY (free at https://aistudio.google.com/apikey) or ANTHROPIC_API_KEY.
+Keys: set one of
+  GEMINI_API_KEY      free at https://aistudio.google.com/apikey (large limits; best free choice)
+  GROQ_API_KEY        free at https://console.groq.com/keys (very fast; free tier fits small changes)
+  ANTHROPIC_API_KEY   paid, at https://console.anthropic.com/settings/keys
+Files that look like secrets (.env, *.pem, *.key, id_rsa, ...) are never sent.
 Exit codes: 0 no blockers, 1 blockers found, 2 the review could not run.`;
 
 function git(args: string[]): string {
-	return execFileSync("git", args, {
+	// quotePath=false: paths with non-ASCII letters come out as they are, not quoted.
+	return execFileSync("git", ["-c", "core.quotePath=false", ...args], {
 		encoding: "utf8",
 		maxBuffer: 256 * 1024 * 1024,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -51,10 +67,27 @@ function tryGit(args: string[]): string | null {
 	}
 }
 
-/** A diff that adds each untracked file, so brand-new work is reviewed too. */
-function untrackedDiff(): string {
-	const paths = git(["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean);
+/** Most untracked files to include; more usually means a missing .gitignore entry. */
+const MAX_UNTRACKED = 100;
+
+/** A diff that adds each untracked file, so brand-new work is reviewed too. Secrets and junk are left out. */
+function untrackedDiff(ignored: (path: string) => boolean): string {
+	let paths = git(["ls-files", "--others", "--exclude-standard", "-z"])
+		.split("\0")
+		.filter((p) => p && !isSkippedFile(p) && !ignored(p));
+	for (const path of paths.filter(isSecretFile)) {
+		console.error(
+			`Skipped ${path}: it looks like a secrets file and is not in .gitignore. Add it there so it is never committed.`,
+		);
+	}
+	paths = paths.filter((p) => !isSecretFile(p));
+	if (paths.length > MAX_UNTRACKED) {
+		console.error(
+			`Reviewing only the first ${MAX_UNTRACKED} of ${paths.length} untracked files. Add the rest to .gitignore or commit them.`,
+		);
+	}
 	return paths
+		.slice(0, MAX_UNTRACKED)
 		.map((path) => {
 			try {
 				return git(["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", path]);
@@ -87,7 +120,7 @@ async function run(): Promise<number> {
 			staged: { type: "boolean", default: false },
 			provider: { type: "string" },
 			model: { type: "string" },
-			effort: { type: "string", default: "high" },
+			effort: { type: "string" },
 			ignore: { type: "string", default: "" },
 			guidelines: { type: "string", default: ".github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md" },
 			json: { type: "boolean", default: false },
@@ -101,19 +134,13 @@ async function run(): Promise<number> {
 	}
 
 	const provider = (values.provider ??
-		(process.env.GEMINI_API_KEY ? "gemini" : process.env.ANTHROPIC_API_KEY ? "anthropic" : "gemini")) as Provider;
-	if (provider !== "gemini" && provider !== "anthropic") stop("--provider must be gemini or anthropic.");
-	const apiKey = provider === "gemini" ? process.env.GEMINI_API_KEY : process.env.ANTHROPIC_API_KEY;
-	if (!apiKey) {
-		stop(
-			provider === "gemini"
-				? "Set GEMINI_API_KEY. Get a free key at https://aistudio.google.com/apikey"
-				: "Set ANTHROPIC_API_KEY.",
-		);
-	}
-	const effort = values.effort as "low" | "medium" | "high" | "xhigh" | "max";
-	if (!["low", "medium", "high", "xhigh", "max"].includes(effort))
-		stop("--effort must be low, medium, high, xhigh, or max.");
+		(["gemini", "groq", "anthropic"] as const).find((p) => process.env[API_KEY_ENV[p]]) ??
+		"gemini") as Provider;
+	if (!PROVIDERS.includes(provider)) stop(`--provider must be one of ${PROVIDERS.join(", ")}.`);
+	const apiKey = process.env[API_KEY_ENV[provider]];
+	if (!apiKey) stop(`Set ${API_KEY_ENV[provider]}. Run code-review --help to see where to get a key.`);
+	const effort = (values.effort ?? DEFAULT_EFFORT[provider]) as Effort;
+	if (!EFFORTS.includes(effort)) stop(`--effort must be one of ${EFFORTS.join(", ")}.`);
 
 	const root = tryGit(["rev-parse", "--show-toplevel"]);
 	if (!root) stop("Run this inside a git repository.");
@@ -136,8 +163,17 @@ async function run(): Promise<number> {
 		description = tryGit(["log", "--format=- %s%n%b", `${mergeBase}..HEAD`]) ?? "";
 	}
 
-	const raw = values.staged ? git(diffArgs) : `${git(diffArgs)}\n${untrackedDiff()}`;
-	const files = reviewable(splitGitDiff(raw), ignoredBy(values.ignore ?? ""));
+	const ignored = ignoredBy(values.ignore ?? "");
+	const raw = values.staged ? git(diffArgs) : `${git(diffArgs)}\n${untrackedDiff(ignored)}`;
+	const all = reviewable(splitGitDiff(raw), ignored);
+	// Never send what looks like a secret. A tracked one deserves a warning of its own.
+	const secrets = all.filter((f) => isSecretFile(f.filename) && f.status !== "removed");
+	for (const f of secrets) {
+		console.error(
+			`Skipped ${f.filename}: it looks like a secrets file. Make sure it is meant to be in git; if not, run git rm --cached ${f.filename} and add it to .gitignore.`,
+		);
+	}
+	const files = all.filter((f) => !isSecretFile(f.filename));
 	if (files.length === 0) {
 		console.error("Nothing to review.");
 		return 0;
@@ -169,7 +205,7 @@ async function run(): Promise<number> {
 	console.log = (...args: unknown[]) => console.error(...args);
 	console.error(`Reviewing ${files.length} file${files.length === 1 ? "" : "s"} with ${provider}…`);
 	const context = await gatherContext(source, files, {
-		maxContextChars: 200_000,
+		maxContextChars: DEFAULT_CONTEXT_CHARS[provider],
 		guidelinePaths: (values.guidelines ?? "")
 			.split(",")
 			.map((p) => p.trim())
