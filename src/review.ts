@@ -250,10 +250,14 @@ export function compactReviewInput(input: ReviewInput, level: number): ReviewInp
 	return null;
 }
 
-/** A smaller question prompt: the diff and thread are halved per level; answers may rest on part of the diff. */
-export function compactChatInput(input: ChatInput, level: number): ChatInput | null {
-	if (level > 4 || input.diff.length < 2000) return null;
-	const keep = Math.max(2000, Math.floor(input.diff.length / 2));
+/**
+ * A smaller question prompt. The diff shrinks to the share that fits when the
+ * provider says (with a margin), or by half; answers may rest on part of the diff.
+ */
+export function compactChatInput(input: ChatInput, level: number, fit?: number): ChatInput | null {
+	if (level > 4 || input.diff.length <= 2000) return null;
+	const share = fit !== undefined ? Math.min(0.5, fit * 0.8) : 0.5;
+	const keep = Math.max(2000, Math.floor(input.diff.length * share));
 	return {
 		...input,
 		diff: `${input.diff.slice(0, keep)}\n(diff truncated to fit the model's limit)`,

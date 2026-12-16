@@ -52,7 +52,20 @@ export interface ProviderOptions {
 export class ReviewError extends Error {}
 
 /** The request was more than the provider accepts at once; a smaller prompt may pass. */
-export class TooLargeError extends ReviewError {}
+export class TooLargeError extends ReviewError {
+	constructor(
+		message: string,
+		/** Share of the prompt that would fit, from 0 to 1, when the provider says. */
+		readonly fit?: number,
+	) {
+		super(message);
+	}
+}
+
+/** Rough token count of text: about 3.5 characters a token for code and English. */
+export function estimateTokens(text: string): number {
+	return Math.ceil(text.length / 3.5);
+}
 
 export interface Generation<T> {
 	value: T;
@@ -95,7 +108,7 @@ export async function generateAnswer(input: ChatInput, options: ProviderOptions)
 			return await generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(current), maxTokens: 8000 }, options);
 		} catch (error) {
 			if (!(error instanceof TooLargeError)) throw error;
-			const smaller = compactChatInput(current, level);
+			const smaller = compactChatInput(current, level, error.fit);
 			if (!smaller) throw new ReviewError(`${error.message} ${TOO_LARGE_ADVICE}`);
 			console.log(`${error.message} Retrying with a shorter diff.`);
 			current = smaller;
@@ -132,10 +145,6 @@ export function geminiCandidates(names: string[]): string[] {
 		bare.filter((n) => /^gemini-\d+(\.\d+)?-flash/.test(n) && !/(image|audio|tts|live|lite)/.test(n)),
 	).filter((n) => !stable.includes(n));
 	return [...stable, ...other];
-}
-
-export function pickGeminiModel(names: string[]): string | null {
-	return geminiCandidates(names)[0] ?? null;
 }
 
 async function geminiModels(ai: GoogleGenAI, requested: string): Promise<string[]> {
@@ -331,7 +340,10 @@ const GROQ_EFFORT: Record<Effort, "low" | "medium" | "high"> = {
 interface GroqError {
 	status: number;
 	message: string;
+	/** Seconds until the limit resets, from the retry-after header. */
 	retryAfter: number;
+	/** Tokens a minute allowed, from the x-ratelimit-limit-tokens header. */
+	tokenLimit: number | null;
 }
 
 async function groqFetch(
@@ -345,14 +357,26 @@ async function groqFetch(
 		body: body ? JSON.stringify(body) : undefined,
 	});
 	const text = await response.text();
-	if (response.ok) return { ok: true, json: JSON.parse(text) };
+	if (response.ok) {
+		try {
+			return { ok: true, json: JSON.parse(text) };
+		} catch {
+			return { status: 502, message: "Groq sent a response that is not JSON.", retryAfter: 0, tokenLimit: null };
+		}
+	}
 	let message = text.slice(0, 500);
 	try {
 		message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? message;
 	} catch {
 		// Not JSON: keep the text.
 	}
-	return { status: response.status, message, retryAfter: Number(response.headers.get("retry-after") ?? "") || 0 };
+	const header = (name: string) => Number(response.headers.get(name) ?? "") || 0;
+	return {
+		status: response.status,
+		message,
+		retryAfter: header("retry-after"),
+		tokenLimit: header("x-ratelimit-limit-tokens") || null,
+	};
 }
 
 async function groqModels(apiKey: string, requested: string): Promise<string[]> {
@@ -374,20 +398,40 @@ async function groqModels(apiKey: string, requested: string): Promise<string[]> 
 
 /** Longest wait for a per-minute limit to reset; longer waits mean a daily limit. */
 const GROQ_MAX_WAIT_S = 70;
+/** Output tokens to reserve at first, and the least worth asking for. */
+const GROQ_MAX_OUT = 8192;
+const GROQ_MIN_OUT = 2000;
+/** Tokens a minute each model allows this key, learned from its errors, so later prompts skip requests that cannot fit. */
+const groqLimits = new Map<string, number>();
+
+function groqTooLarge(model: string, prompt: number, limit: number): TooLargeError {
+	return new TooLargeError(
+		`The prompt is too large for Groq ${model}: about ${prompt} tokens, limit ${limit} a minute.`,
+		Math.max(0, limit - GROQ_MIN_OUT - 300) / prompt,
+	);
+}
 
 async function withGroq<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
 	const models = await groqModels(options.apiKey, options.model);
+	const schema = request.schema ? groqSchema(z.toJSONSchema(request.schema)) : undefined;
 	let lastProblem = "";
 	for (const model of models) {
 		console.log(`Using Groq model ${model}.`);
-		let maxOut = Math.min(request.maxTokens, 8192);
+		const strict = schema !== undefined && groqStrict(model);
+		const system =
+			schema && !strict
+				? `${request.system}\n\nAnswer with one JSON object that matches this JSON schema:\n${JSON.stringify(schema)}`
+				: request.system;
+		const promptTokens = estimateTokens(system + request.prompt + (strict ? JSON.stringify(schema) : ""));
+		let maxOut = Math.min(request.maxTokens, GROQ_MAX_OUT);
+		const known = groqLimits.get(model);
+		if (known) {
+			maxOut = Math.min(maxOut, known - promptTokens - 300);
+			if (maxOut < GROQ_MIN_OUT) throw groqTooLarge(model, promptTokens, known);
+		}
 		let effort = GROQ_EFFORT[options.effort];
-		for (let attempt = 0; attempt < 4; attempt++) {
-			const strict = request.schema !== undefined && groqStrict(model);
-			const system =
-				request.schema && !strict
-					? `${request.system}\n\nAnswer with one JSON object that matches this JSON schema:\n${JSON.stringify(groqSchema(z.toJSONSchema(request.schema)))}`
-					: request.system;
+		for (let attempt = 0; attempt < 5; attempt++) {
+			if (maxOut < 4000) effort = "low";
 			const result = await groqFetch("/chat/completions", options.apiKey, {
 				model,
 				messages: [
@@ -396,45 +440,45 @@ async function withGroq<T>(request: Request<T>, options: ProviderOptions): Promi
 				],
 				max_completion_tokens: maxOut,
 				...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : {}),
-				...(request.schema
-					? strict
-						? {
-								response_format: {
-									type: "json_schema",
-									json_schema: {
-										name: "review",
-										strict: true,
-										schema: groqSchema(z.toJSONSchema(request.schema)),
-									},
-								},
-							}
-						: { response_format: { type: "json_object" } }
+				...(schema
+					? {
+							response_format: strict
+								? { type: "json_schema", json_schema: { name: "review", strict: true, schema } }
+								: { type: "json_object" },
+						}
 					: {}),
 			});
 
 			if (!("ok" in result)) {
 				const { status, message } = result;
 				if (status === 401 || status === 403) throw new ReviewError("Groq rejected the API key. Check GROQ_API_KEY.");
-				const size = groqTokenLimit(message);
 				if (status === 413 || /request too large|context.length|too many tokens/i.test(message)) {
-					// The reservation for the answer counts against the limit too: shrink it first.
-					const prompt = size ? size.requested - maxOut : Number.POSITIVE_INFINITY;
-					const room = size ? size.limit - prompt - 300 : 0;
-					if (room >= 2000 && room < maxOut) {
-						maxOut = room;
-						if (room < 4000) effort = "low";
+					// Groq counts the reserved answer tokens against the limit too, so shrink that first.
+					const size = groqTokenLimit(message);
+					const limit = size?.limit ?? result.tokenLimit;
+					if (limit) {
+						groqLimits.set(model, limit);
+						const prompt = size ? size.requested - maxOut : promptTokens;
+						const room = limit - prompt - 300;
+						// When the numbers say it should already fit, Groq counts differently: keep a wider margin.
+						const next = room < maxOut ? room : Math.floor(maxOut * 0.75);
+						if (next >= GROQ_MIN_OUT) {
+							maxOut = next;
+							continue;
+						}
+						throw groqTooLarge(model, prompt, limit);
+					}
+					// The limit is unknown: the reservation may still be the problem.
+					if (Math.floor(maxOut / 2) >= GROQ_MIN_OUT) {
+						maxOut = Math.floor(maxOut / 2);
 						continue;
 					}
-					throw new TooLargeError(
-						size
-							? `The prompt is too large for Groq ${model}: about ${prompt} tokens, limit ${size.limit} per minute.`
-							: `The prompt is too large for Groq ${model}.`,
-					);
+					throw new TooLargeError(`The prompt is too large for Groq ${model}.`);
 				}
 				if (status === 429) {
 					if (result.retryAfter > GROQ_MAX_WAIT_S) {
 						throw new ReviewError(
-							`Groq's limit for ${model} is used up for now (try again in ${Math.ceil(result.retryAfter / 60)} min). ${message}`,
+							`Groq's limit for ${model} is used up for now; try again in ${Math.ceil(result.retryAfter / 60)} min. ${message}`,
 						);
 					}
 					const wait = Math.max(5, result.retryAfter || 20);
@@ -457,11 +501,11 @@ async function withGroq<T>(request: Request<T>, options: ProviderOptions): Promi
 
 			const choice = (result.json as { choices?: { message?: { content?: string }; finish_reason?: string }[] })
 				.choices?.[0];
-			const text = choice?.message?.content?.trim();
 			if (choice?.finish_reason === "length") {
 				lastProblem = `Groq ${model}'s answer was cut off at ${maxOut} tokens.`;
 				break;
 			}
+			const text = choice?.message?.content?.trim();
 			if (!text) {
 				lastProblem = `Groq ${model} returned no answer.`;
 				continue;
@@ -480,4 +524,9 @@ async function withGroq<T>(request: Request<T>, options: ProviderOptions): Promi
 		}
 	}
 	throw new ReviewError(`${lastProblem} Re-run later.`);
+}
+
+/** Forget learned limits; for tests. */
+export function resetGroqLimits(): void {
+	groqLimits.clear();
 }

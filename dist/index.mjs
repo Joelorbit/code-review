@@ -25,7 +25,7 @@ import {
   reviewable,
   verdict,
   walkthroughBody
-} from "./chunks/chunk-IPZ5R7AZ.mjs";
+} from "./chunks/chunk-NL5AV7LZ.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -34,6 +34,13 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 // src/github.ts
 var API = process.env.GITHUB_API_URL ?? "https://api.github.com";
+var MAX_BODY = 65536;
+function fitBody(body, max = MAX_BODY) {
+  if (body.length <= max) return body;
+  const state = /\n<!-- code-review:state .*? -->$/s.exec(body)?.[0] ?? "";
+  const note = "\n\n_(Cut to fit GitHub's comment size limit.)_";
+  return body.slice(0, max - note.length - state.length) + note + state;
+}
 var GitHub = class {
   constructor(token, repo) {
     this.token = token;
@@ -115,17 +122,14 @@ var GitHub = class {
   async createIssueComment(number, body) {
     await this.request(`/repos/${this.repo}/issues/${number}/comments`, {
       method: "POST",
-      body: JSON.stringify({ body })
+      body: JSON.stringify({ body: fitBody(body) })
     });
   }
   async updateIssueComment(id, body) {
     await this.request(`/repos/${this.repo}/issues/comments/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ body })
+      body: JSON.stringify({ body: fitBody(body) })
     });
-  }
-  reviews(number) {
-    return this.paginate(`/repos/${this.repo}/pulls/${number}/reviews`, 10);
   }
   inlineComments(number) {
     return this.paginate(`/repos/${this.repo}/pulls/${number}/comments`, 10);
@@ -133,7 +137,7 @@ var GitHub = class {
   async replyToInlineComment(number, commentId, body) {
     await this.request(`/repos/${this.repo}/pulls/${number}/comments/${commentId}/replies`, {
       method: "POST",
-      body: JSON.stringify({ body })
+      body: JSON.stringify({ body: fitBody(body) })
     });
   }
   /** Pull request workflow runs for a commit, newest first. */
@@ -164,7 +168,12 @@ var GitHub = class {
   async createReview(number, commitId, event, body, comments) {
     await this.request(`/repos/${this.repo}/pulls/${number}/reviews`, {
       method: "POST",
-      body: JSON.stringify({ commit_id: commitId, event, body, comments })
+      body: JSON.stringify({
+        commit_id: commitId,
+        event,
+        body: fitBody(body),
+        comments: comments.map((c) => ({ ...c, body: fitBody(c.body) }))
+      })
     });
   }
 };
@@ -204,8 +213,11 @@ function readConfig() {
   const effort = input("effort", DEFAULT_EFFORT[provider]);
   if (!EFFORTS.includes(effort)) fail(`effort must be one of ${EFFORTS.join(", ")}.`);
   const apiKey = input("api-key");
-  if (!apiKey)
-    fail(`Set the api-key input from a repository secret, such as \${{ secrets.${API_KEY_ENV[provider]} }}.`);
+  if (!apiKey) {
+    fail(
+      `The api-key input is empty. Store the key as the repository secret ${API_KEY_ENV[provider]} and pass it as api-key: \${{ secrets.${API_KEY_ENV[provider]} }}. Pull requests from forks never receive secrets, so they cannot be reviewed.`
+    );
+  }
   return {
     options: { provider, apiKey, model: input("model", DEFAULT_MODEL[provider]), effort },
     maxDiffChars: count("max-diff-chars", 3e5),
@@ -312,7 +324,7 @@ async function review(number, config, github) {
         "",
         `\u26A0\uFE0F The review of commit \`${sha.slice(0, 7)}\` failed: ${message}`,
         "",
-        "Re-run the **ai-review** job from the Checks tab, or push a new commit.",
+        `Comment \`/review\` to try again, re-run the **${config.reviewJob}** job from the Checks tab, or push a new commit.`,
         saved
       ].join("\n")
     ).catch(() => void 0);

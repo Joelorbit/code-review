@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseCommand } from "../src/context.js";
 import { globToRegExp, ignoredBy, splitGitDiff } from "../src/diff.js";
 import { buildDiff, reviewable } from "../src/gather.js";
+import { fitBody } from "../src/github.js";
 import { helpBody, textReport } from "../src/report.js";
 import type { ReviewResult } from "../src/review.js";
 
@@ -171,5 +172,20 @@ describe("textReport fixes", () => {
 		expect(textReport({ ...result, findings: [finding] }, "REQUEST_CHANGES", "m")).toContain(
 			"+   map.set(key, value);",
 		);
+	});
+});
+
+describe("fitBody", () => {
+	it("leaves short bodies alone", () => {
+		expect(fitBody("short")).toBe("short");
+	});
+
+	it("cuts long bodies to the limit and keeps the state comment", () => {
+		const state = '\n<!-- code-review:state {"sha":"a"} -->';
+		const body = `${"x".repeat(200)}${state}`;
+		const cut = fitBody(body, 120);
+		expect(cut.length).toBeLessThanOrEqual(120);
+		expect(cut.endsWith(state)).toBe(true);
+		expect(cut).toContain("Cut to fit");
 	});
 });
