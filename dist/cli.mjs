@@ -25,7 +25,7 @@ import {
   splitGitDiff,
   textReport,
   verdict
-} from "./chunks/chunk-W7AMSCOQ.mjs";
+} from "./chunks/chunk-5CJSAIJ5.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 

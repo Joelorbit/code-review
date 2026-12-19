@@ -5,6 +5,7 @@ import {
   DEFAULT_CONTEXT_CHARS,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
+  DOCSTRING_MARKER,
   EFFORTS,
   PROVIDERS,
   PROVIDER_INFO,
@@ -45,7 +46,7 @@ import {
   verdict,
   walkthroughBody,
   walkthroughNotice
-} from "./chunks/chunk-W7AMSCOQ.mjs";
+} from "./chunks/chunk-5CJSAIJ5.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -1134,7 +1135,15 @@ async function resume(github, number, config) {
   return noticeBody(rerun.kind, `${lead} ${rerun.text}`);
 }
 async function resolveAll(github, number, config) {
-  const open = [...botThreads(await github.reviewThreads(number), config.botLogin).values()].flat().filter((t) => !t.isResolved);
+  const threads = await github.reviewThreads(number);
+  const author = botAuthor(config.botLogin);
+  const docstrings = threads.filter((t) => {
+    const first = t.comments[0];
+    return first?.body.includes(DOCSTRING_MARKER) && (first.author === author || first.author === config.botLogin);
+  });
+  const open = [...[...botThreads(threads, config.botLogin).values()].flat(), ...docstrings].filter(
+    (t) => !t.isResolved
+  );
   if (open.length === 0) return noticeBody("fixed", "There are no open line comments from the reviewer.");
   let done = 0;
   for (const thread of open) {
@@ -1355,7 +1364,9 @@ ${original}`;
 
 ${marks}suggestion
 ${suggestion}
-${marks}`
+${marks}
+
+${DOCSTRING_MARKER}`
     });
   }
   if (comments.length === 0) {

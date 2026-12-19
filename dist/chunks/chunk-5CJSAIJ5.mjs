@@ -64096,6 +64096,7 @@ function findingId(body) {
   return body && FINDING_PATTERN.exec(body)?.[1] || null;
 }
 var CLOSED_MARKER = "<!-- code-review:closed -->";
+var DOCSTRING_MARKER = "<!-- code-review:docstring -->";
 function closedByReviewer(comments) {
   const last = comments[comments.length - 1];
   return comments.length > 1 && last !== void 0 && last.body.includes(CLOSED_MARKER);
@@ -64291,7 +64292,7 @@ function walkthroughBody(result, decision, info) {
     "<details>",
     "<summary>Commands</summary>",
     "",
-    ...COMMANDS.map(([command, what]) => `- \`${command}\` ${what}`),
+    ...COMMANDS.map(([command, where, what]) => `- \`${command}\`${where ? ` ${where}` : ""} ${what}`),
     "",
     "</details>",
     "",
@@ -64331,16 +64332,20 @@ function noticeBody(kind, text) {
   return [CHAT_MARKER, `${icon(kind)} ${text}`].join("\n");
 }
 var COMMANDS = [
-  ["/ask <question>", "answers a question about this pull request, its diff, or the review."],
-  ["/ask <question>", "in a reply to a line comment discusses that line and its finding."],
-  ["/review", "reviews the latest commit again; a new push does the same."],
-  ["/pause", "stops automatic reviews of new pushes. The check fails while paused, so unreviewed code cannot pass."],
-  ["/resume", "reviews the latest commit and every push after it."],
-  ["/resolve", "resolves every open line comment from the reviewer."],
-  ["/learn <rule>", "remembers a rule for every future review in this repository."],
-  ["/tests", "writes tests for this change and opens them as a pull request into this branch."],
-  ["/docstrings", "suggests docstrings for changed functions that lack them, as one-click suggestions."],
-  ["/help", "lists these commands."]
+  ["/ask <question>", "", "answers a question about this pull request, its diff, or the review."],
+  ["/ask <question>", "in a reply to a line comment", "discusses that line and its finding."],
+  ["/review", "", "reviews the latest commit again; a new push does the same."],
+  [
+    "/pause",
+    "",
+    "stops automatic reviews of new pushes. The check fails while paused, so unreviewed code cannot pass."
+  ],
+  ["/resume", "", "reviews the latest commit and every push after it."],
+  ["/resolve", "", "resolves every open line comment from the reviewer."],
+  ["/learn <rule>", "", "remembers a rule for every future review in this repository."],
+  ["/tests", "", "writes tests for this change and opens them as a pull request into this branch."],
+  ["/docstrings", "", "suggests docstrings for changed functions that lack them, as one-click suggestions."],
+  ["/help", "", "lists these commands."]
 ];
 function helpBody(reviewJob) {
   return [
@@ -64349,9 +64354,10 @@ function helpBody(reviewJob) {
     "",
     "| Command | What it does |",
     "| --- | --- |",
-    ...COMMANDS.map(([command, what]) => {
+    ...COMMANDS.map(([command, where, what]) => {
       const text = what.charAt(0).toUpperCase() + what.slice(1);
-      return `| \`${command}\` | ${command === "/review" ? `${text} Updates the **${reviewJob}** check.` : text} |`;
+      const typed = `\`${command}\`${where ? ` ${where}` : ""}`;
+      return `| ${typed} | ${command === "/review" ? `${text} Updates the **${reviewJob}** check.` : text} |`;
     }),
     "",
     "Every push is reviewed automatically. Any blocker requests changes; suggestions and nits never block.",
@@ -64461,6 +64467,7 @@ export {
   assignIds,
   findingId,
   CLOSED_MARKER,
+  DOCSTRING_MARKER,
   closedByReviewer,
   placeFindings,
   reviewBody,

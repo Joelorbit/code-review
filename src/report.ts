@@ -172,6 +172,9 @@ export function findingId(body: string | null | undefined): string | null {
 /** Ends the reviewer's reply in a thread it closes, so it replies only once. */
 export const CLOSED_MARKER = "<!-- code-review:closed -->";
 
+/** Ends a /docstrings suggestion, so /resolve knows the thread is the reviewer's. */
+export const DOCSTRING_MARKER = "<!-- code-review:docstring -->";
+
 /**
  * Whether the reviewer's closing reply is a thread's last comment: the thread is
  * done and nobody argued since. Such a thread stays open only when the workflow
@@ -452,7 +455,7 @@ export function walkthroughBody(result: ReviewResult, decision: Verdict, info: W
 		"<details>",
 		"<summary>Commands</summary>",
 		"",
-		...COMMANDS.map(([command, what]) => `- \`${command}\` ${what}`),
+		...COMMANDS.map(([command, where, what]) => `- \`${command}\`${where ? ` ${where}` : ""} ${what}`),
 		"",
 		"</details>",
 		"",
@@ -502,17 +505,22 @@ export function noticeBody(kind: IconName, text: string): string {
 	return [CHAT_MARKER, `${icon(kind)} ${text}`].join("\n");
 }
 
-const COMMANDS: [string, string][] = [
-	["/ask <question>", "answers a question about this pull request, its diff, or the review."],
-	["/ask <question>", "in a reply to a line comment discusses that line and its finding."],
-	["/review", "reviews the latest commit again; a new push does the same."],
-	["/pause", "stops automatic reviews of new pushes. The check fails while paused, so unreviewed code cannot pass."],
-	["/resume", "reviews the latest commit and every push after it."],
-	["/resolve", "resolves every open line comment from the reviewer."],
-	["/learn <rule>", "remembers a rule for every future review in this repository."],
-	["/tests", "writes tests for this change and opens them as a pull request into this branch."],
-	["/docstrings", "suggests docstrings for changed functions that lack them, as one-click suggestions."],
-	["/help", "lists these commands."],
+/** Each command: what to type, where to type it when that matters, and what it does. */
+const COMMANDS: [string, string, string][] = [
+	["/ask <question>", "", "answers a question about this pull request, its diff, or the review."],
+	["/ask <question>", "in a reply to a line comment", "discusses that line and its finding."],
+	["/review", "", "reviews the latest commit again; a new push does the same."],
+	[
+		"/pause",
+		"",
+		"stops automatic reviews of new pushes. The check fails while paused, so unreviewed code cannot pass.",
+	],
+	["/resume", "", "reviews the latest commit and every push after it."],
+	["/resolve", "", "resolves every open line comment from the reviewer."],
+	["/learn <rule>", "", "remembers a rule for every future review in this repository."],
+	["/tests", "", "writes tests for this change and opens them as a pull request into this branch."],
+	["/docstrings", "", "suggests docstrings for changed functions that lack them, as one-click suggestions."],
+	["/help", "", "lists these commands."],
 ];
 
 export function helpBody(reviewJob: string): string {
@@ -522,9 +530,10 @@ export function helpBody(reviewJob: string): string {
 		"",
 		"| Command | What it does |",
 		"| --- | --- |",
-		...COMMANDS.map(([command, what]) => {
+		...COMMANDS.map(([command, where, what]) => {
 			const text = what.charAt(0).toUpperCase() + what.slice(1);
-			return `| \`${command}\` | ${command === "/review" ? `${text} Updates the **${reviewJob}** check.` : text} |`;
+			const typed = `\`${command}\`${where ? ` ${where}` : ""}`;
+			return `| ${typed} | ${command === "/review" ? `${text} Updates the **${reviewJob}** check.` : text} |`;
 		}),
 		"",
 		"Every push is reviewed automatically. Any blocker requests changes; suggestions and nits never block.",

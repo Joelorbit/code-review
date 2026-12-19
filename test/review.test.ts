@@ -320,6 +320,7 @@ describe("helpBody and stepSummary", () => {
 			expect(help).toContain(`\`${command}`);
 		}
 		expect(help).toContain("Updates the **ai-review** check.");
+		expect(help).toContain("| `/ask <question>` in a reply to a line comment | Discusses that line and its finding. |");
 	});
 
 	it("summarizes the review for the Actions tab", () => {

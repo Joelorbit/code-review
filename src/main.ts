@@ -59,6 +59,7 @@ import {
 	CLOSED_MARKER,
 	chatBody,
 	closedByReviewer,
+	DOCSTRING_MARKER,
 	emptyWalkthrough,
 	fence,
 	findingId,
@@ -850,9 +851,15 @@ async function resume(github: GitHub, number: number, config: Config): Promise<s
 }
 
 async function resolveAll(github: GitHub, number: number, config: Config): Promise<string> {
-	const open = [...botThreads(await github.reviewThreads(number), config.botLogin).values()]
-		.flat()
-		.filter((t) => !t.isResolved);
+	const threads = await github.reviewThreads(number);
+	const author = botAuthor(config.botLogin);
+	const docstrings = threads.filter((t) => {
+		const first = t.comments[0];
+		return first?.body.includes(DOCSTRING_MARKER) && (first.author === author || first.author === config.botLogin);
+	});
+	const open = [...[...botThreads(threads, config.botLogin).values()].flat(), ...docstrings].filter(
+		(t) => !t.isResolved,
+	);
 	if (open.length === 0) return noticeBody("fixed", "There are no open line comments from the reviewer.");
 	let done = 0;
 	for (const thread of open) {
@@ -1069,7 +1076,7 @@ async function writeDocstrings(github: GitHub, number: number, config: Config): 
 			path: item.path,
 			line: item.line,
 			side: "RIGHT",
-			body: `Docstring for \`${item.name}\`.\n\n${marks}suggestion\n${suggestion}\n${marks}`,
+			body: `Docstring for \`${item.name}\`.\n\n${marks}suggestion\n${suggestion}\n${marks}\n\n${DOCSTRING_MARKER}`,
 		});
 	}
 	if (comments.length === 0) {
