@@ -29,21 +29,24 @@ export interface Tracked extends Finding {
 	id: string;
 }
 
-export type IconName =
-	| "blocker"
-	| "suggestion"
-	| "nit"
-	| "approved"
-	| "changes"
-	| "met"
-	| "not-met"
-	| "unclear"
-	| "reviewing"
-	| "failed"
-	| "paused"
-	| "learned"
-	| "fixed"
-	| "logo";
+/** Every icon in .github/assets/icons, by file name. */
+export const ICON_NAMES = [
+	"blocker",
+	"suggestion",
+	"nit",
+	"approved",
+	"changes",
+	"met",
+	"not-met",
+	"unclear",
+	"reviewing",
+	"failed",
+	"paused",
+	"learned",
+	"fixed",
+	"logo",
+] as const;
+export type IconName = (typeof ICON_NAMES)[number];
 
 function iconBase(): string {
 	const base =
@@ -109,7 +112,7 @@ function language(path: string): string {
 }
 
 /** A code fence longer than any backtick run inside the code. */
-function fence(code: string): string {
+export function fence(code: string): string {
 	const longest = Math.max(2, ...[...code.matchAll(/`+/g)].map((m) => m[0].length));
 	return "`".repeat(longest + 1);
 }
@@ -122,7 +125,7 @@ function shortSha(sha: string): string {
 	return sha.slice(0, 7);
 }
 
-function plural(n: number, word: string): string {
+export function plural(n: number, word: string): string {
 	return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
@@ -135,18 +138,26 @@ function counts(findings: Finding[]): string {
 }
 
 /**
- * Give every finding an id: the id of the previous finding it repeats, or a
- * new one made from the commit. Each previous id is reused at most once.
+ * Give every finding an id: its own stable id (built-in checks have one), the
+ * id of the previous finding it repeats, or a new one made from the commit.
+ * Each id is used at most once.
  */
-export function assignIds(findings: Finding[], previous: PreviousFinding[], sha: string): Tracked[] {
+export function assignIds(
+	findings: (Finding & { id?: string })[],
+	previous: PreviousFinding[],
+	sha: string,
+): Tracked[] {
 	const known = new Set(previous.map((p) => p.id));
 	const used = new Set<string>();
 	let n = 0;
 	return findings.map((f) => {
-		let id = f.previous_id && known.has(f.previous_id) && !used.has(f.previous_id) ? f.previous_id : "";
-		while (!id || used.has(id) || (id !== f.previous_id && known.has(id))) {
+		let id = "";
+		if (f.id && !used.has(f.id)) id = f.id;
+		else if (f.previous_id && known.has(f.previous_id) && !used.has(f.previous_id)) id = f.previous_id;
+		while (!id || used.has(id)) {
 			n += 1;
 			id = `${shortSha(sha)}-${n}`;
+			if (known.has(id)) id = "";
 		}
 		used.add(id);
 		return { ...f, id };
@@ -357,6 +368,11 @@ export function setPaused(body: string, paused: boolean): string {
 	const at = heading === -1 ? Math.min(1, lines.length) : heading + 1;
 	lines.splice(at, 0, "", pausedNote(), "");
 	return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/** A walkthrough with only its heading, for notes such as "paused" before the first review. */
+export function emptyWalkthrough(): string {
+	return `${WALKTHROUGH_MARKER}\n## ${icon("logo", 24)} Walkthrough\n`;
 }
 
 /** A short walkthrough for a status that comes before or instead of a review. */

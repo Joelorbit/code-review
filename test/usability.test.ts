@@ -129,6 +129,7 @@ const result: ReviewResult = {
 			title: "Unbounded growth",
 			explanation: "Entries are never evicted.",
 			fix: "",
+			previous_id: "",
 		},
 		{
 			path: "src/cache.ts",
@@ -138,9 +139,11 @@ const result: ReviewResult = {
 			category: "bug",
 			title: "Wrong key",
 			explanation: "Uses the value as the key.",
+			previous_id: "",
 			fix: "map.set(key, value);",
 		},
 	],
+	fixed: [],
 };
 
 describe("textReport", () => {

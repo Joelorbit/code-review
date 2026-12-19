@@ -1,14 +1,18 @@
 /** Minimal GitHub REST client for the calls this action needs. */
 
 const API = process.env.GITHUB_API_URL ?? "https://api.github.com";
+/** GitHub Enterprise Server serves GraphQL at /api/graphql, next to /api/v3. */
+const GRAPHQL = process.env.GITHUB_GRAPHQL_URL ?? `${API.replace(/\/v3\/?$/, "").replace(/\/+$/, "")}/graphql`;
 
 export interface PullRequest {
 	number: number;
 	title: string;
 	body: string | null;
 	draft: boolean;
+	state?: string;
+	html_url: string;
 	user: { login: string };
-	head: { sha: string; repo: { full_name: string } | null };
+	head: { sha: string; ref: string; repo: { full_name: string } | null };
 	base: { ref: string; repo: { full_name: string } };
 }
 
@@ -33,6 +37,8 @@ export interface Issue {
 	number: number;
 	title: string;
 	body: string | null;
+	html_url?: string;
+	user?: { login: string } | null;
 	pull_request?: unknown;
 }
 
@@ -58,6 +64,23 @@ export interface WorkflowRun {
 	path: string;
 	status: string | null;
 	html_url: string;
+}
+
+/** A line comment thread on a pull request, from the GraphQL API. */
+export interface ReviewThread {
+	/** GraphQL node id, used to resolve the thread. */
+	id: string;
+	isResolved: boolean;
+	/** The lines it was left on changed in a later commit. */
+	isOutdated: boolean;
+	path: string;
+	line: number | null;
+	comments: { id: number; body: string; author: string; url: string }[];
+}
+
+export interface CheckOutput {
+	title: string;
+	summary: string;
 }
 
 export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
@@ -213,6 +236,203 @@ export class GitHub {
 		});
 	}
 
+	/** A GraphQL query or mutation; GraphQL errors arrive with status 200, so they are thrown here. */
+	async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+		const response = await fetch(GRAPHQL, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+			body: JSON.stringify({ query, variables }),
+		});
+		const text = await response.text();
+		if (!response.ok) throw new GitHubError(response.status, `POST /graphql: ${text.slice(0, 500)}`);
+		const json = JSON.parse(text) as { data?: T; errors?: { message: string; type?: string }[] };
+		if (json.errors?.length) {
+			const forbidden = json.errors.some((e) => e.type === "FORBIDDEN" || /not accessible|permission/i.test(e.message));
+			throw new GitHubError(forbidden ? 403 : 422, `POST /graphql: ${json.errors.map((e) => e.message).join("; ")}`);
+		}
+		return json.data as T;
+	}
+
+	/** Every line comment thread of a pull request, up to 1,000. */
+	async reviewThreads(number: number): Promise<ReviewThread[]> {
+		const [owner, name] = this.repo.split("/");
+		const threads: ReviewThread[] = [];
+		let cursor: string | null = null;
+		for (let page = 0; page < 10; page++) {
+			const data: {
+				repository: {
+					pullRequest: {
+						reviewThreads: {
+							nodes: {
+								id: string;
+								isResolved: boolean;
+								isOutdated: boolean;
+								path: string;
+								line: number | null;
+								comments: {
+									nodes: { databaseId: number; body: string; url: string; author: { login: string } | null }[];
+								};
+							}[];
+							pageInfo: { hasNextPage: boolean; endCursor: string | null };
+						};
+					} | null;
+				} | null;
+			} = await this.graphql(
+				`query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+					repository(owner: $owner, name: $name) {
+						pullRequest(number: $number) {
+							reviewThreads(first: 100, after: $cursor) {
+								nodes {
+									id isResolved isOutdated path line
+									comments(first: 50) { nodes { databaseId body url author { login } } }
+								}
+								pageInfo { hasNextPage endCursor }
+							}
+						}
+					}
+				}`,
+				{ owner, name, number, cursor },
+			);
+			const connection = data.repository?.pullRequest?.reviewThreads;
+			if (!connection) break;
+			for (const node of connection.nodes) {
+				threads.push({
+					id: node.id,
+					isResolved: node.isResolved,
+					isOutdated: node.isOutdated,
+					path: node.path,
+					line: node.line,
+					comments: node.comments.nodes.map((c) => ({
+						id: c.databaseId,
+						body: c.body,
+						author: c.author?.login ?? "",
+						url: c.url,
+					})),
+				});
+			}
+			if (!connection.pageInfo.hasNextPage) break;
+			cursor = connection.pageInfo.endCursor;
+		}
+		return threads;
+	}
+
+	async resolveThread(threadId: string): Promise<void> {
+		await this.graphql(
+			"mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }",
+			{ id: threadId },
+		);
+	}
+
+	/** Create a label; one that already exists is fine. */
+	async ensureLabel(name: string, color: string, description: string): Promise<void> {
+		try {
+			await this.request(`/repos/${this.repo}/labels`, {
+				method: "POST",
+				body: JSON.stringify({ name, color, description }),
+			});
+		} catch (error) {
+			if (!(error instanceof GitHubError) || error.status !== 422) throw error;
+		}
+	}
+
+	/** Open issues with a label, newest first. */
+	issuesWithLabel(label: string): Promise<Issue[]> {
+		return this.paginate(`/repos/${this.repo}/issues?labels=${encodeURIComponent(label)}&state=open`, 3);
+	}
+
+	createIssue(title: string, body: string, labels: string[]): Promise<Issue> {
+		return this.request(`/repos/${this.repo}/issues`, {
+			method: "POST",
+			body: JSON.stringify({ title, body: fitBody(body), labels }),
+		});
+	}
+
+	async updateIssueBody(number: number, body: string): Promise<void> {
+		await this.request(`/repos/${this.repo}/issues/${number}`, {
+			method: "PATCH",
+			body: JSON.stringify({ body: fitBody(body) }),
+		});
+	}
+
+	/** Start a check run on a commit; returns its id. */
+	async createCheckRun(name: string, headSha: string, output: CheckOutput): Promise<number> {
+		const run = await this.request<{ id: number }>(`/repos/${this.repo}/check-runs`, {
+			method: "POST",
+			body: JSON.stringify({ name, head_sha: headSha, status: "in_progress", output: checkOutput(output) }),
+		});
+		return run.id;
+	}
+
+	async completeCheckRun(
+		id: number,
+		conclusion: "success" | "failure" | "neutral",
+		output: CheckOutput,
+		detailsUrl?: string,
+	): Promise<void> {
+		await this.request(`/repos/${this.repo}/check-runs/${id}`, {
+			method: "PATCH",
+			body: JSON.stringify({
+				status: "completed",
+				conclusion,
+				output: checkOutput(output),
+				...(detailsUrl ? { details_url: detailsUrl } : {}),
+			}),
+		});
+	}
+
+	/** Open pull requests whose head is owner:branch. */
+	pullsByHead(owner: string, branch: string): Promise<PullRequest[]> {
+		return this.paginate(`/repos/${this.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`, 2);
+	}
+
+	openPulls(): Promise<PullRequest[]> {
+		return this.paginate(`/repos/${this.repo}/pulls?state=open`, 5);
+	}
+
+	/**
+	 * Commit files on top of a commit and point a branch at the result. A
+	 * branch that already exists is moved; it only ever holds generated files.
+	 */
+	async commitFiles(
+		branch: string,
+		parent: string,
+		message: string,
+		files: { path: string; content: string }[],
+	): Promise<string> {
+		const base = await this.request<{ tree: { sha: string } }>(`/repos/${this.repo}/git/commits/${parent}`);
+		const tree = await this.request<{ sha: string }>(`/repos/${this.repo}/git/trees`, {
+			method: "POST",
+			body: JSON.stringify({
+				base_tree: base.tree.sha,
+				tree: files.map((f) => ({ path: f.path, mode: "100644", type: "blob", content: f.content })),
+			}),
+		});
+		const commit = await this.request<{ sha: string }>(`/repos/${this.repo}/git/commits`, {
+			method: "POST",
+			body: JSON.stringify({ message, tree: tree.sha, parents: [parent] }),
+		});
+		try {
+			await this.request(`/repos/${this.repo}/git/refs`, {
+				method: "POST",
+				body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }),
+			});
+		} catch (error) {
+			if (!(error instanceof GitHubError) || error.status !== 422) throw error;
+			await this.request(`/repos/${this.repo}/git/refs/heads/${branch}`, {
+				method: "PATCH",
+				body: JSON.stringify({ sha: commit.sha, force: true }),
+			});
+		}
+		return commit.sha;
+	}
+
+	createPullRequest(title: string, body: string, head: string, base: string): Promise<PullRequest> {
+		return this.request(`/repos/${this.repo}/pulls`, {
+			method: "POST",
+			body: JSON.stringify({ title, body: fitBody(body), head, base }),
+		});
+	}
+
 	async createReview(
 		number: number,
 		commitId: string,
@@ -230,6 +450,11 @@ export class GitHub {
 			}),
 		});
 	}
+}
+
+/** Check run text has its own limit of 65,535 characters. */
+function checkOutput(output: CheckOutput): CheckOutput {
+	return { title: output.title.slice(0, 250), summary: fitBody(output.summary, 65_000) };
 }
 
 export class GitHubError extends Error {

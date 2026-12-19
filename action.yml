@@ -1,23 +1,27 @@
-name: AI pull request review
-description: Reviews pull requests like a senior engineer with Gemini, Groq, or Claude, approves or requests changes, and answers /ask, /review, and /help commands.
+name: Free AI Code Reviewer
+description: "Reviews pull requests with AI: line comments with one-click fixes, approve or request changes, and /ask chat. Gemini, Groq, OpenAI, Claude, Ollama, and more."
+author: Joelorbit
 branding:
   icon: check-circle
   color: green
 inputs:
   provider:
-    description: "AI provider: gemini (free tier, large limits), groq (free tier, fast, fits small changes), or anthropic (paid)."
+    description: "AI provider: gemini, groq, openrouter, openai, anthropic, deepseek, mistral, xai, cerebras, ollama, or openai-compatible. Gemini, Groq, and OpenRouter have free tiers."
     default: gemini
   api-key:
-    description: API key for the provider. Store it as a repository secret.
-    required: true
+    description: API key for the provider. Store it as a repository secret. Not needed for a local Ollama.
+    default: ""
+  base-url:
+    description: OpenAI-style API to call instead of the provider's own, such as https://host/v1. Required for openai-compatible; also for a proxy, an Azure OpenAI resource, or Ollama on another host.
+    default: ""
   github-token:
     description: Token used to read the pull request and post the review.
     default: ${{ github.token }}
   model:
-    description: Model ID. Empty picks the newest stable Gemini Flash model for gemini, the best production model (openai/gpt-oss-120b) for groq, and claude-opus-5-5 for anthropic.
+    description: Model ID. Empty picks a strong model the key can use, such as the newest Gemini Flash, openai/gpt-oss-120b on Groq, the best free model on OpenRouter, or claude-opus-5-5.
     default: ""
   effort:
-    description: "Claude and Groq: review depth, low, medium, high, xhigh, or max. Empty means high for Claude and medium for Groq."
+    description: "How hard models that think work: low, medium, high, xhigh, or max. Empty picks a default per provider."
     default: ""
   guidelines:
     description: Comma-separated rule files the change must follow, read from the base branch. Missing files are skipped.
@@ -26,19 +30,34 @@ inputs:
     description: 'Comma- or newline-separated globs of paths not to review, such as "docs/**,*.snap". Lock files, dist/, and binaries are always skipped.'
     default: ""
   review-job:
-    description: Name of the job that runs the review; /review re-runs the workflow run that holds it.
+    description: Name of the job /review and /resume re-run. In fork mode, the job of the request workflow.
+    default: ai-review
+  check-name:
+    description: Name of the check run fork mode creates on the pull request, and the check named in messages. Make it the required check.
     default: ai-review
   review-drafts:
     description: Review draft pull requests too, so authors get feedback while they work.
     default: "true"
   bot-login:
-    description: Login that posts the reviews; only its walkthrough comments are trusted. Change it when github-token belongs to another account or app.
+    description: Login that posts the reviews; only its comments are trusted. Change it when github-token belongs to another account or app.
     default: github-actions[bot]
   max-diff-chars:
-    description: Larger diffs fail and must be split.
+    description: Larger diffs fail and must be split. Diffs over a provider's own limit are reviewed in parts automatically.
     default: "300000"
   max-context-chars:
-    description: Budget for the full text of changed and related files sent as context. Empty means 200000, or 24000 for groq. Context is dropped automatically when a provider refuses a prompt as too large.
+    description: Budget for the full text of changed and related files sent as context. Empty picks a default per provider. Context is dropped automatically when a provider refuses a prompt as too large.
+    default: ""
+  jira-url:
+    description: Your Jira site, such as https://acme.atlassian.net, to check linked Jira issues like ENG-123.
+    default: ""
+  jira-email:
+    description: Jira Cloud account email for jira-token. Leave empty to send jira-token as a Data Center personal access token.
+    default: ""
+  jira-token:
+    description: Jira API token. Store it as a repository secret.
+    default: ""
+  linear-api-key:
+    description: Linear API key, to check linked Linear issues like ENG-123. Store it as a repository secret.
     default: ""
 outputs:
   verdict:

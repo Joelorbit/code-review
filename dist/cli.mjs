@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
 import {
-  API_KEY_ENV,
   COLOR,
   DEFAULT_CONTEXT_CHARS,
   DEFAULT_EFFORT,
@@ -9,18 +8,24 @@ import {
   EFFORTS,
   PLAIN,
   PROVIDERS,
+  PROVIDER_INFO,
   ReviewError,
+  VERSION,
   buildDiff,
+  builtInChecks,
   gatherContext,
   generateReview,
   ignoredBy,
   isSecretFile,
   isSkippedFile,
+  maskSecrets,
+  mergeChecks,
+  ollamaBase,
   reviewable,
   splitGitDiff,
   textReport,
   verdict
-} from "./chunks/chunk-NL5AV7LZ.mjs";
+} from "./chunks/chunk-OPT4FFMW.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -28,27 +33,49 @@ import "./chunks/chunk-STAD5K65.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-var HELP = `Review your local changes with Gemini or Groq (both have free tiers) or Claude before you open a pull request.
+var DETECT = [
+  "gemini",
+  "groq",
+  "openrouter",
+  "openai",
+  "anthropic",
+  "deepseek",
+  "mistral",
+  "xai",
+  "cerebras"
+];
+function keyLines() {
+  return PROVIDERS.filter((p) => PROVIDER_INFO[p].keyRequired).map((p) => {
+    const info = PROVIDER_INFO[p];
+    const note = info.free ? `free: ${info.free}` : "paid";
+    return `  ${info.keyEnv.padEnd(20)}${info.label}, ${note}. ${info.keyUrl}`;
+  }).join("\n");
+}
+var HELP = `Review your local changes with AI before you open a pull request.
 
 Usage: code-review [options]
 
 Options:
   --base <ref>        Branch to compare with. Default: the remote's default branch, main, or master.
   --staged            Review only staged changes (for a pre-commit hook).
-  --provider <name>   gemini, groq, or anthropic. Default: whichever key is set, in that order.
-  --model <id>        Model ID. Default: newest Gemini Flash, openai/gpt-oss-120b on Groq, or claude-opus-5-5.
-  --effort <level>    Claude and Groq: low, medium, high, xhigh, or max. Default: high (Groq: medium).
+  --provider <name>   ${PROVIDERS.join(", ")}.
+                      Default: the first provider whose key is set, else a local Ollama.
+  --model <id>        Model ID. Default: picked for the provider (see the README).
+  --base-url <url>    OpenAI-style API to use, for openai-compatible, a proxy, or a remote Ollama.
+  --effort <level>    low, medium, high, xhigh, or max, for models that think. Default: per provider.
   --ignore <globs>    Comma-separated paths to skip, such as "docs/**,*.snap".
   --guidelines <list> Comma-separated rule files. Default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
   --json              Print the review as JSON.
   --no-fail           Exit 0 even when there are blockers.
+  -v, --version       Print the version.
   -h, --help          Show this help.
 
 Keys: set one of
-  GEMINI_API_KEY      free at https://aistudio.google.com/apikey (large limits; best free choice)
-  GROQ_API_KEY        free at https://console.groq.com/keys (very fast; free tier fits small changes)
-  ANTHROPIC_API_KEY   paid, at https://console.anthropic.com/settings/keys
-Files that look like secrets (.env, *.pem, *.key, id_rsa, ...) are never sent.
+${keyLines()}
+  Ollama needs no key: it runs on your machine (https://ollama.com). OLLAMA_HOST picks another host.
+  openai-compatible takes --base-url, and OPENAI_COMPATIBLE_API_KEY when the server needs a key.
+
+Files that look like secrets (.env, *.pem, *.key, id_rsa, ...) are never sent, and known key formats are masked.
 Exit codes: 0 no blockers, 1 blockers found, 2 the review could not run.`;
 function git(args) {
   return execFileSync("git", ["-c", "core.quotePath=false", ...args], {
@@ -94,6 +121,14 @@ function defaultBase() {
   }
   throw new ReviewError("Could not find a base branch. Pass one with --base.");
 }
+async function ollamaRunning() {
+  try {
+    const response = await fetch(`${ollamaBase()}/models`, { signal: AbortSignal.timeout(1500) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 function stop(message) {
   console.error(`code-review: ${message}`);
   process.exit(2);
@@ -105,22 +140,34 @@ async function run() {
       staged: { type: "boolean", default: false },
       provider: { type: "string" },
       model: { type: "string" },
+      "base-url": { type: "string" },
       effort: { type: "string" },
       ignore: { type: "string", default: "" },
       guidelines: { type: "string", default: ".github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md" },
       json: { type: "boolean", default: false },
       "no-fail": { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false }
+      help: { type: "boolean", short: "h", default: false },
+      version: { type: "boolean", short: "v", default: false }
     }
   });
   if (values.help) {
     console.log(HELP);
     return 0;
   }
-  const provider = values.provider ?? ["gemini", "groq", "anthropic"].find((p) => process.env[API_KEY_ENV[p]]) ?? "gemini";
+  if (values.version) {
+    console.log(VERSION);
+    return 0;
+  }
+  const provider = values.provider ?? DETECT.find((p) => process.env[PROVIDER_INFO[p].keyEnv]) ?? (await ollamaRunning() ? "ollama" : void 0) ?? stop(
+    `Set an API key, or start Ollama for free local reviews. Gemini and Groq have free keys:
+${keyLines()}
+Run code-review --help for more.`
+  );
   if (!PROVIDERS.includes(provider)) stop(`--provider must be one of ${PROVIDERS.join(", ")}.`);
-  const apiKey = process.env[API_KEY_ENV[provider]];
-  if (!apiKey) stop(`Set ${API_KEY_ENV[provider]}. Run code-review --help to see where to get a key.`);
+  const info = PROVIDER_INFO[provider];
+  const apiKey = process.env[info.keyEnv] ?? "";
+  if (!apiKey && info.keyRequired) stop(`Set ${info.keyEnv}. Create a key at ${info.keyUrl}`);
+  const baseUrl = values["base-url"] ?? (provider === "openai-compatible" ? process.env.OPENAI_COMPATIBLE_BASE_URL : void 0);
   const effort = values.effort ?? DEFAULT_EFFORT[provider];
   if (!EFFORTS.includes(effort)) stop(`--effort must be one of ${EFFORTS.join(", ")}.`);
   const root = tryGit(["rev-parse", "--show-toplevel"]);
@@ -156,7 +203,7 @@ ${untrackedDiff(ignored)}`;
     console.error("Nothing to review.");
     return 0;
   }
-  const { diff } = buildDiff(files);
+  const diff = maskSecrets(buildDiff(files).diff);
   if (diff.length > 3e5)
     stop(`The diff is ${diff.length} characters, over the 300000 limit. Review a smaller part.`);
   const staged = values.staged;
@@ -178,12 +225,12 @@ ${untrackedDiff(ignored)}`;
     }
   };
   console.log = (...args) => console.error(...args);
-  console.error(`Reviewing ${files.length} file${files.length === 1 ? "" : "s"} with ${provider}\u2026`);
+  console.error(`Reviewing ${files.length} file${files.length === 1 ? "" : "s"} with ${info.label}\u2026`);
   const context = await gatherContext(source, files, {
     maxContextChars: DEFAULT_CONTEXT_CHARS[provider],
     guidelinePaths: (values.guidelines ?? "").split(",").map((p) => p.trim()).filter(Boolean)
   });
-  const { value: result, model } = await generateReview(
+  const { value: reviewed, model } = await generateReview(
     {
       title,
       description,
@@ -191,10 +238,18 @@ ${untrackedDiff(ignored)}`;
       diff,
       previous: [],
       issues: [],
-      ...context
+      learnings: [],
+      ...context,
+      files: context.files.map((f) => ({ ...f, content: maskSecrets(f.content) })),
+      related: context.related.map((f) => ({ ...f, content: maskSecrets(f.content) }))
     },
-    { provider, apiKey, model: values.model ?? DEFAULT_MODEL[provider], effort }
+    { provider, apiKey, model: values.model ?? DEFAULT_MODEL[provider], effort, baseUrl }
   );
+  const findings = mergeChecks(reviewed.findings, builtInChecks(files)).map((f) => {
+    const { id: _id, ...rest } = f;
+    return rest;
+  });
+  const result = { ...reviewed, findings };
   const decision = verdict(result);
   if (values.json) {
     process.stdout.write(`${JSON.stringify({ verdict: decision, model, ...result }, null, 2)}

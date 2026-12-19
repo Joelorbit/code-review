@@ -234,18 +234,30 @@ const MAX_PARTS = 12;
  */
 export async function generateReview(input: ReviewInput, options: ProviderOptions): Promise<Generation<ReviewResult>> {
 	let current = input;
-	for (let level = 1; ; level++) {
+	let level = 0;
+	for (;;) {
 		try {
 			const result = await generate(
 				{ system: SYSTEM_PROMPT, prompt: buildPrompt(current), schema: ReviewResult, maxTokens: 32000 },
 				options,
 			);
-			if (level === 1) return result;
+			if (current === input) return result;
 			const note = current.files.length === 0 ? "diff only" : "without the file list and imported files";
 			return { ...result, model: `${result.model} (${note}, to fit the provider's limit)` };
 		} catch (error) {
 			if (!(error instanceof TooLargeError)) throw error;
-			const smaller = compactReviewInput(input, level);
+			// The next level of compaction that makes the prompt shorter; a level with nothing to drop is skipped.
+			const size = buildPrompt(current).length;
+			let smaller: ReviewInput | null = null;
+			for (;;) {
+				level += 1;
+				const candidate = compactReviewInput(input, level);
+				if (!candidate) break;
+				if (buildPrompt(candidate).length < size) {
+					smaller = candidate;
+					break;
+				}
+			}
 			if (smaller) {
 				console.log(`${error.message} Retrying with less context.`);
 				current = smaller;
@@ -313,7 +325,10 @@ async function reviewInParts(
 			const { value } = await generate(
 				{
 					system: MERGE_SYSTEM_PROMPT,
-					prompt: buildMergePrompt(input.title, done.map((d) => d.value)),
+					prompt: buildMergePrompt(
+						input.title,
+						done.map((d) => d.value),
+					),
 					schema: MergedSummary,
 					maxTokens: 8000,
 				},
@@ -333,7 +348,10 @@ export async function generateAnswer(input: ChatInput, options: ProviderOptions)
 	let current = input;
 	for (let level = 1; ; level++) {
 		try {
-			return await generate({ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(current), maxTokens: 16000 }, options);
+			return await generate(
+				{ system: CHAT_SYSTEM_PROMPT, prompt: buildChatPrompt(current), maxTokens: 16000 },
+				options,
+			);
 		} catch (error) {
 			if (!(error instanceof TooLargeError)) throw error;
 			const smaller = compactChatInput(current, level, error.fit);
@@ -444,7 +462,7 @@ async function askGemini<T>(ai: GoogleGenAI, model: string, request: Request<T>)
 				systemInstruction: request.system,
 				maxOutputTokens: request.maxTokens,
 				...(request.schema
-					? { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(request.schema) }
+					? { responseMimeType: "application/json", responseJsonSchema: geminiSchema(z.toJSONSchema(request.schema)) }
 					: {}),
 			},
 		});
@@ -530,7 +548,6 @@ function checkStop(reason: string | null): void {
 	if (reason === "max_tokens") throw new ReviewError("The answer was cut off at the output limit. Re-run the job.");
 }
 
-
 // ---------------------------------------------------------------- OpenAI-style APIs
 
 /**
@@ -571,6 +588,8 @@ interface Preset {
 }
 
 const THREE_LEVELS: Record<Effort, string> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
+/** DeepSeek takes low, high, or max. */
+const DEEPSEEK_LEVELS: Record<Effort, string> = { low: "low", medium: "high", high: "high", xhigh: "max", max: "max" };
 
 /**
  * Models matching a pattern whose groups are version numbers, newest first:
@@ -647,7 +666,7 @@ export function ollamaCandidates(ids: string[]): string[] {
 	return [...ids].sort((a, b) => rank(a) - rank(b) || (billions(b) ?? 0) - (billions(a) ?? 0)).slice(0, 2);
 }
 
-function ollamaBase(): string {
+export function ollamaBase(): string {
 	const host = process.env.OLLAMA_HOST?.trim();
 	if (!host) return "http://localhost:11434/v1";
 	const url = /^https?:\/\//.test(host) ? host : `http://${host}`;
@@ -701,14 +720,14 @@ const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 			if (!catalog) return ["deepseek-v4-pro", "deepseek-flash"];
 			const ids = [...catalog.keys()];
 			const pro = newestModels(ids, /^deepseek-v(\d+)(?:\.(\d+))?-pro$/)[0];
-			const list = [pro, ids.includes("deepseek-flash") ? "deepseek-flash" : undefined].filter(
-				(id): id is string => Boolean(id),
+			const list = [pro, ids.includes("deepseek-flash") ? "deepseek-flash" : undefined].filter((id): id is string =>
+				Boolean(id),
 			);
 			return list.length > 0 ? list : ["deepseek-v4-pro", "deepseek-flash"];
 		},
 		json: () => "object",
 		tokens: "max_tokens",
-		effort: (_model, effort) => effort,
+		effort: (_model, effort) => DEEPSEEK_LEVELS[effort],
 		maxOut: 32000,
 	},
 	mistral: {
@@ -772,16 +791,33 @@ const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 	},
 };
 
-/** Strict schemas take plain JSON Schema: no $schema key and no numeric bounds. */
-export function plainSchema(schema: unknown): unknown {
-	if (Array.isArray(schema)) return schema.map(plainSchema);
+/** A copy of a JSON Schema without the given keywords, at every depth. */
+function withoutKeywords(schema: unknown, drop: Set<string>): unknown {
+	if (Array.isArray(schema)) return schema.map((item) => withoutKeywords(item, drop));
 	if (schema === null || typeof schema !== "object") return schema;
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(schema)) {
-		if (key === "$schema" || key === "minimum" || key === "maximum") continue;
-		out[key] = plainSchema(value);
+		// "properties" maps field names to schemas, so its keys are names, never keywords.
+		if (drop.has(key)) continue;
+		out[key] =
+			key === "properties" && value && typeof value === "object"
+				? Object.fromEntries(Object.entries(value).map(([name, field]) => [name, withoutKeywords(field, drop)]))
+				: withoutKeywords(value, drop);
 	}
 	return out;
+}
+
+const STRICT_DROPS = new Set(["$schema", "minimum", "maximum", "default"]);
+const GEMINI_DROPS = new Set(["default"]);
+
+/** Strict schemas take plain JSON Schema: no $schema key, no numeric bounds, and no defaults. */
+export function plainSchema(schema: unknown): unknown {
+	return withoutKeywords(schema, STRICT_DROPS);
+}
+
+/** Gemini's schema subset, without defaults: the fields stay required, and parsing fills them when a model leaves them out. */
+function geminiSchema(schema: unknown): unknown {
+	return withoutKeywords(schema, GEMINI_DROPS);
 }
 /** Kept for the tests and older callers. */
 export const groqSchema = plainSchema;
@@ -840,14 +876,20 @@ function endpointFor(options: ProviderOptions, preset: Preset): Endpoint {
 	if (options.apiKey) {
 		headers.Authorization = `Bearer ${options.apiKey}`;
 		// Azure OpenAI takes the key in its own header.
-		if (/\.(openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$/i.test(new URL(base).hostname)) {
+		if (
+			/\.(openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$/i.test(new URL(base).hostname)
+		) {
 			headers["api-key"] = options.apiKey;
 		}
 	}
 	return { base, label: info.label, keyEnv: info.keyEnv, headers };
 }
 
-async function call(endpoint: Endpoint, path: string, body?: unknown): Promise<{ ok: true; json: unknown } | HttpProblem> {
+async function call(
+	endpoint: Endpoint,
+	path: string,
+	body?: unknown,
+): Promise<{ ok: true; json: unknown } | HttpProblem> {
 	let response: Response;
 	try {
 		response = await fetch(`${endpoint.base}${path}`, {
@@ -942,9 +984,14 @@ function perMinuteTooLarge(endpoint: Endpoint, model: string, prompt: number, li
 
 const TOO_LARGE =
 	/request too large|context.length|context window|maximum context|too many tokens|prompt is too long|input is too long|reduce the length|tokens? exceed/i;
-const QUOTA = /insufficient_quota|exceeded your current quota|billing|out of credits|insufficient credits|credit balance/i;
+const QUOTA =
+	/insufficient_quota|exceeded your current quota|billing|out of credits|insufficient credits|credit balance/i;
 
-async function withCompatible<T>(request: Request<T>, options: ProviderOptions, preset: Preset): Promise<Generation<T>> {
+async function withCompatible<T>(
+	request: Request<T>,
+	options: ProviderOptions,
+	preset: Preset,
+): Promise<Generation<T>> {
 	const endpoint = endpointFor(options, preset);
 	const catalog = !options.model || preset.alwaysList ? await listModels(endpoint) : null;
 	const models = options.model ? [options.model] : preset.pick(catalog);
@@ -967,8 +1014,17 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 			if (maxOut < MIN_OUT) throw perMinuteTooLarge(endpoint, model, promptTokens, known);
 		}
 		let shortened = false;
+		// A bad answer is retried once and a server error twice; then the next model gets a turn.
+		let badAnswers = 0;
+		let serverRetries = 0;
+		let rateWaits = 0;
+		const retryAnswer = (problem: string) => {
+			lastProblem = problem;
+			badAnswers += 1;
+			return badAnswers <= 1;
+		};
 
-		for (let attempt = 0; attempt < 6; attempt++) {
+		for (let attempt = 0; attempt < 8; attempt++) {
 			if (maxOut < 4000 && effort) effort = "low";
 			const inPrompt = schema && (json === "object" || json === "prompt");
 			const system = inPrompt
@@ -983,7 +1039,12 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 				[tokens]: maxOut,
 				...(effort ? { reasoning_effort: effort } : {}),
 				...(json === "strict" || json === "schema"
-					? { response_format: { type: "json_schema", json_schema: { name: "review", strict: json === "strict", schema } } }
+					? {
+							response_format: {
+								type: "json_schema",
+								json_schema: { name: "review", strict: json === "strict", schema },
+							},
+						}
 					: json === "object"
 						? { response_format: { type: "json_object" } }
 						: {}),
@@ -995,7 +1056,8 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 				if (status === 402 || QUOTA.test(message)) {
 					throw new ReviewError(`${endpoint.label} says the account is out of credit or quota: ${message}`);
 				}
-				const perMinute = status === 413 || (status === 429 && /request too large|tokens per minute|TPM/i.test(message));
+				const perMinute =
+					status === 413 || (status === 429 && /request too large|tokens per minute|TPM/i.test(message));
 				if (perMinute) {
 					// Per-minute limits count the reserved answer tokens too, so shrink that first.
 					const size = groqTokenLimit(message);
@@ -1021,10 +1083,20 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 				}
 				if ((status === 400 || status === 422) && TOO_LARGE.test(message)) {
 					const size = contextLimit(message);
-					throw new TooLargeError(
-						`The prompt is too large for ${endpoint.label} ${model}.`,
-						size ? (size.limit - maxOut) / size.requested : undefined,
-					);
+					if (size) {
+						// The reserved answer counts against the context too: shrink it before the prompt.
+						const prompt = size.requested > maxOut ? size.requested - maxOut : size.requested;
+						const room = size.limit - prompt - 300;
+						if (room < maxOut && room >= MIN_OUT) {
+							maxOut = room;
+							continue;
+						}
+						throw new TooLargeError(
+							`The prompt is too large for ${endpoint.label} ${model}: about ${prompt} tokens, context ${size.limit}.`,
+							Math.max(0, size.limit - MIN_OUT - 300) / prompt,
+						);
+					}
+					throw new TooLargeError(`The prompt is too large for ${endpoint.label} ${model}.`);
 				}
 				if (status === 429) {
 					if (result.retryAfter > MAX_WAIT_S) {
@@ -1034,13 +1106,20 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 					}
 					const wait = Math.max(5, result.retryAfter || 20);
 					lastProblem = `${endpoint.label} ${model} is over its rate limit.`;
+					// Three waits, then the next model gets a turn.
+					if (rateWaits >= 3) break;
+					rateWaits += 1;
 					console.log(`${lastProblem} Retrying in ${wait} s.`);
 					await sleep(wait * 1000);
 					continue;
 				}
 				if (status === 400 || status === 422) {
 					// Servers differ in what they accept: drop or swap what this one refused.
-					if (json && JSON_FALLBACK[json] && /response_format|json_schema|json schema|structured|strict/i.test(message)) {
+					if (
+						json &&
+						JSON_FALLBACK[json] &&
+						/response_format|json_schema|json schema|structured|strict/i.test(message)
+					) {
 						json = JSON_FALLBACK[json];
 						continue;
 					}
@@ -1056,15 +1135,18 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 						maxOut = Math.floor(maxOut / 2);
 						continue;
 					}
-					if (/json|schema/i.test(message) && attempt === 0) {
-						lastProblem = `${endpoint.label} ${model} returned an answer that did not match the schema.`;
+					if (
+						/json|schema/i.test(message) &&
+						retryAnswer(`${endpoint.label} ${model} returned an answer that did not match the schema.`)
+					) {
 						continue;
 					}
 				}
 				lastProblem = `${endpoint.label} ${model} failed (${status}): ${message}`;
 				if (status === 0 || status >= 500) {
-					if (attempt >= RETRY_DELAYS_MS.length) break;
-					const delay = RETRY_DELAYS_MS[attempt] ?? 30_000;
+					if (serverRetries >= RETRY_DELAYS_MS.length) break;
+					const delay = RETRY_DELAYS_MS[serverRetries] ?? 30_000;
+					serverRetries += 1;
 					console.log(`${lastProblem} Retrying in ${delay / 1000} s.`);
 					await sleep(delay);
 					continue;
@@ -1092,20 +1174,20 @@ async function withCompatible<T>(request: Request<T>, options: ProviderOptions, 
 			}
 			const text = choice?.message?.content?.trim();
 			if (!text) {
-				lastProblem = `${endpoint.label} ${model} returned no answer.`;
-				continue;
+				if (retryAnswer(`${endpoint.label} ${model} returned no answer.`)) continue;
+				break;
 			}
 			if (!request.schema) return { value: text.replace(/<think>[\s\S]*?<\/think>/g, "").trim() as T, model };
 			let parsedJson: unknown;
 			try {
 				parsedJson = extractJson(text);
 			} catch {
-				lastProblem = `${endpoint.label} ${model} returned malformed JSON.`;
-				continue;
+				if (retryAnswer(`${endpoint.label} ${model} returned malformed JSON.`)) continue;
+				break;
 			}
 			const parsed = request.schema.safeParse(parsedJson);
 			if (parsed.success) return { value: parsed.data, model };
-			lastProblem = `${endpoint.label} ${model}'s answer had the wrong shape.`;
+			if (!retryAnswer(`${endpoint.label} ${model}'s answer had the wrong shape.`)) break;
 		}
 	}
 	throw new ReviewError(`${lastProblem} Re-run later.`);

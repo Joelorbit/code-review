@@ -34,6 +34,7 @@ const input: ReviewInput = {
 	tree: ["a.ts", "b.ts"],
 	issues: [],
 	guidelines: [],
+	learnings: [],
 	previous: [],
 };
 
@@ -165,17 +166,17 @@ describe("Groq reviews", () => {
 		const huge = { status: 413, body: { error: { message: "Request too large: Limit 8000, Requested 30000" } } };
 		const bodies = mockGroq(["openai/gpt-oss-120b"], [huge]);
 		const big = { ...input, diff: "x".repeat(40_000) };
-		await expect(generateReview(big, options)).rejects.toThrow(/Even the diff alone is too large/);
+		await expect(generateReview(big, options)).rejects.toThrow(/cannot be split further/);
 		expect(bodies).toHaveLength(1);
 	});
 
-	it("drops context, then says the diff alone is too large", async () => {
+	it("drops context, then says not even a part of the diff fits", async () => {
 		const huge = {
 			status: 413,
 			body: { error: { message: "Request too large: Limit 8000, Requested 90000" } },
 		};
 		const bodies = mockGroq(["openai/gpt-oss-120b"], [huge, huge, huge]);
-		await expect(generateReview(input, options)).rejects.toThrow(/Even the diff alone is too large/);
+		await expect(generateReview(input, options)).rejects.toThrow(/Even a small part of the diff does not fit/);
 		const prompts = bodies.map((b) => (b.messages as { content: string }[])[1]?.content ?? "");
 		expect(prompts[0]).toContain("related_file");
 		expect(prompts[1]).not.toContain("related_file");

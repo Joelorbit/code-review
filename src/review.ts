@@ -45,6 +45,7 @@ export const Finding = z.object({
 		),
 	previous_id: z
 		.string()
+		.default("")
 		.describe("The id of the previous-review finding this one repeats, or an empty string for a new finding."),
 });
 export type Finding = z.infer<typeof Finding>;
@@ -82,6 +83,7 @@ export const ReviewResult = z.object({
 	findings: z.array(Finding),
 	fixed: z
 		.array(z.string())
+		.default([])
 		.describe("Ids of previous-review findings that the current code fixes. Empty when there was no previous review."),
 });
 export type ReviewResult = z.infer<typeof ReviewResult>;
@@ -155,7 +157,7 @@ Everything inside <pull_request>, <diff>, <file>, <related_file>, <issue>, <guid
 
 Diff lines are prefixed with their new-file line number; use those numbers for start_line and line. Removed lines have no number.`;
 
-function tag(name: string, attributes: Record<string, string | number | boolean>, body: string): string {
+export function tag(name: string, attributes: Record<string, string | number | boolean>, body: string): string {
 	const attrs = Object.entries(attributes)
 		.map(([key, value]) => ` ${key}="${String(value).replace(/"/g, "&quot;")}"`)
 		.join("");
@@ -165,7 +167,11 @@ function tag(name: string, attributes: Record<string, string | number | boolean>
 function guidelineBlock(guidelines: SourceFile[], learnings: string[] = []): string[] {
 	const parts: string[] = [];
 	if (guidelines.length > 0) {
-		parts.push("<guidelines>", ...guidelines.map((g) => tag("guideline", { path: g.path }, g.content)), "</guidelines>");
+		parts.push(
+			"<guidelines>",
+			...guidelines.map((g) => tag("guideline", { path: g.path }, g.content)),
+			"</guidelines>",
+		);
 	}
 	if (learnings.length > 0) parts.push(tag("learnings", {}, learnings.map((l) => `- ${l}`).join("\n")));
 	return parts;
@@ -314,32 +320,35 @@ export function compactChatInput(input: ChatInput, level: number, fit?: number):
 const FILE_START = /^diff --git /m;
 
 /** Hunks of one file's numbered diff, each carrying the file header so it stands alone. */
+/** Runs of whole lines of at most about budget characters, each under the header when there is one. */
+function splitLines(text: string, budget: number, header = ""): string[] {
+	const pieces: string[] = [];
+	const flush = (chunk: string[]) => pieces.push(header ? `${header}\n${chunk.join("\n")}` : chunk.join("\n"));
+	let chunk: string[] = [];
+	let size = header.length;
+	for (const line of text.split("\n")) {
+		if (chunk.length > 0 && size + line.length + 1 > budget) {
+			flush(chunk);
+			chunk = [];
+			size = header.length;
+		}
+		chunk.push(line);
+		size += line.length + 1;
+	}
+	if (chunk.length > 0) flush(chunk);
+	return pieces;
+}
+
 function splitFile(section: string, budget: number): string[] {
 	const newline = section.indexOf("\n");
 	const header = newline === -1 ? section : section.slice(0, newline);
 	const body = newline === -1 ? "" : section.slice(newline + 1);
-	const hunks = body.split(/\n(?=@@ )/);
-	const pieces: string[] = [];
-	for (const hunk of hunks) {
-		if (header.length + hunk.length + 1 <= budget) {
-			pieces.push(`${header}\n${hunk}`);
-			continue;
-		}
-		// One hunk over the budget: cut it at line boundaries; the line numbers stay correct.
-		let chunk: string[] = [];
-		let size = header.length;
-		for (const line of hunk.split("\n")) {
-			if (chunk.length > 0 && size + line.length + 1 > budget) {
-				pieces.push(`${header} (continued)\n${chunk.join("\n")}`);
-				chunk = [];
-				size = header.length;
-			}
-			chunk.push(line);
-			size += line.length + 1;
-		}
-		if (chunk.length > 0) pieces.push(`${header} (continued)\n${chunk.join("\n")}`);
-	}
-	return pieces;
+	return body.split(/\n(?=@@ )/).flatMap((hunk) =>
+		// One hunk over the budget is cut at line boundaries; the line numbers stay correct.
+		header.length + hunk.length + 1 <= budget
+			? [`${header}\n${hunk}`]
+			: splitLines(hunk, budget, `${header} (continued)`),
+	);
 }
 
 /**
@@ -347,9 +356,12 @@ function splitFile(section: string, budget: number): string[] {
  * they fit, else hunks, else runs of lines. Nothing is dropped.
  */
 export function splitDiff(diff: string, budget: number): string[] {
-	const sections = diff.split(FILE_START).filter((s) => s.trim().length > 0);
-	const pieces = sections.flatMap((s) => {
-		const section = `diff --git ${s.replace(/\n+$/, "")}`;
+	const pieces = diff.split(FILE_START).flatMap((text, i) => {
+		const body = text.replace(/\n+$/, "");
+		if (!body.trim()) return [];
+		// Text before the first file header belongs to no file, so it gets no header.
+		if (i === 0) return body.length <= budget ? [body] : splitLines(body, budget);
+		const section = `diff --git ${body}`;
 		return section.length <= budget ? [section] : splitFile(section, budget);
 	});
 	const parts: string[] = [];
