@@ -1,0 +1,17 @@
+# Fork mode, part 1 of 2: copy to .github/workflows/ai-review-request.yml.
+# Runs for every pull request, from forks too, with no secrets and no write access.
+# It only has to finish: that starts the review in ai-review.yml (part 2).
+name: AI review request
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  request-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Review requested. The AI review reports as the ai-review check on this pull request."

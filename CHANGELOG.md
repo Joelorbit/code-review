@@ -1,6 +1,21 @@
 # Changelog
 
-Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.1.0` (or a commit SHA) to stay on one version.
+Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.0` (or a commit SHA) to stay on one version.
+
+## 2.2.0 (2026-12-19)
+
+- **Every major AI provider**: `openai`, `openrouter` (free models), `deepseek`, `mistral`, `xai`, `cerebras`, `ollama` (local, no key), and `openai-compatible` for any OpenAI-style server, next to `gemini`, `groq`, and `anthropic`. With `model` empty the reviewer picks a strong model the key can use. New `base-url` input for proxies, Azure OpenAI, and self-hosted servers.
+- **Follow-ups without repeats**: line comments carry an id. On a new push, fixed findings get a reply and their thread is resolved, open ones are not posted again, and replies in a thread are weighed as the author's arguments.
+- **New commands**: `/pause`, `/resume`, `/resolve`, `/learn <rule>` (team rules kept in an issue), `/tests` (opens a pull request with tests), and `/docstrings` (one-click suggestions).
+- **Large pull requests are reviewed in parts** and merged into one review when the diff does not fit the provider's limit, instead of failing.
+- **Built-in checks that need no AI**: leaked keys, merge conflict markers, focused tests, and leftover debugger statements. Known key formats are masked before any text is sent to a provider.
+- **Pull requests from forks** (fork mode): a request workflow without secrets plus a `workflow_run` review that reports the `ai-review` check. `setup.sh --forks` writes it.
+- **Jira and Linear**: linked tickets are checked like GitHub issues (`jira-url`, `jira-email`, `jira-token`, `linear-api-key`).
+- **Icons instead of emoji** in every comment, and a review summary on the Actions run page.
+- `setup.sh` offers every provider with a key.
+- The command line tries a local Ollama when no key is set and accepts `--base-url` and `--version`.
+
+Upgrading from 2.1: nothing breaks. For the new commands, copy the new [`examples/ai-chat.yml`](examples/ai-chat.yml): its `if:` lists them, and it adds `contents: write` for `/tests` and `/resolve` and `issues: write` for `/learn`. To have fixed comments resolved automatically, also copy the new [`examples/ai-review.yml`](examples/ai-review.yml): it asks for `contents: write`, which GitHub requires to resolve a conversation. Without it the reviewer replies in the fixed threads and leaves them open.
 
 ## 2.1.0 (2026-12-16)
 

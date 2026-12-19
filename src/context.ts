@@ -9,15 +9,23 @@ export function askedQuestion(body: string): string | null {
 	return match ? (match[1] ?? "").trim() : null;
 }
 
-export type Command = { name: "ask"; question: string } | { name: "review" } | { name: "help" };
+/** Commands that take no text after them. */
+const SIMPLE = ["review", "help", "pause", "resume", "resolve", "tests", "docstrings"] as const;
 
-/** The command a pull request comment starts with: /ask, /review, or /help. */
+export type Command =
+	{ name: "ask"; question: string } | { name: "learn"; rule: string } | { name: (typeof SIMPLE)[number] };
+
+/** The command a pull request comment starts with, such as /ask or /pause, or null. */
 export function parseCommand(body: string): Command | null {
 	const question = askedQuestion(body);
 	if (question !== null) return { name: "ask", question };
-	const match = /^\s*\/(review|help)\b/i.exec(body);
-	if (!match) return null;
-	return match[1]?.toLowerCase() === "review" ? { name: "review" } : { name: "help" };
+	const learn = /^\s*\/learn\b([\s\S]*)$/i.exec(body);
+	if (learn) return { name: "learn", rule: (learn[1] ?? "").trim() };
+	const match = /^\s*\/(review|help|pause|resume|resolve|tests?|docstrings?)\b/i.exec(body);
+	if (!match?.[1]) return null;
+	const word = match[1].toLowerCase();
+	const name = word === "test" ? "tests" : word === "docstring" ? "docstrings" : word;
+	return { name: name as (typeof SIMPLE)[number] };
 }
 
 const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+$/i;
@@ -37,6 +45,55 @@ export function linkedIssues(text: string, repo: string, self: number): { number
 		found.set(number, (found.get(number) ?? false) || closes);
 	}
 	return [...found].map(([number, closes]) => ({ number, closes }));
+}
+
+/** Prefixes that look like ticket keys but name standards and versions. */
+const NOT_TICKETS = new Set([
+	"AES",
+	"CVE",
+	"CWE",
+	"ECMA",
+	"ES",
+	"FIPS",
+	"GPT",
+	"HTTP",
+	"IEC",
+	"IEEE",
+	"IPV",
+	"ISO",
+	"MD",
+	"PEP",
+	"RFC",
+	"RSA",
+	"SHA",
+	"SSL",
+	"TLS",
+	"UTF",
+	"WCAG",
+	"X",
+]);
+
+/**
+ * Jira or Linear issue keys such as ENG-123: from the branch name first (any
+ * letter case, as Linear writes branches), then upper-case keys in the text,
+ * with whether a closing keyword came first.
+ */
+export function ticketKeys(text: string, branch = ""): { key: string; closes: boolean }[] {
+	const found = new Map<string, boolean>();
+	const add = (project: string, number: string, closes: boolean) => {
+		const upper = project.toUpperCase();
+		if (NOT_TICKETS.has(upper) || Number(number) === 0) return;
+		const key = `${upper}-${Number(number)}`;
+		found.set(key, (found.get(key) ?? false) || closes);
+	};
+	for (const match of branch.matchAll(/(?:^|[/_-])([a-z][a-z0-9]{1,9})-(\d{1,6})(?=$|[/_-])/gi)) {
+		add(match[1] ?? "", match[2] ?? "", false);
+	}
+	for (const match of text.matchAll(/(?<![\w/.-])([A-Z][A-Z0-9]{1,9})-(\d{1,6})(?![\w-])/g)) {
+		const closes = CLOSING.test(text.slice(Math.max(0, (match.index ?? 0) - 20), match.index ?? 0));
+		add(match[1] ?? "", match[2] ?? "", closes);
+	}
+	return [...found].map(([key, closes]) => ({ key, closes }));
 }
 
 const JS_IMPORT =

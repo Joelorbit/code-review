@@ -1,4 +1,5 @@
-# Copy to .github/workflows/ai-chat.yml. Handles pull request comments that start with /ask, /review, or /help.
+# Copy to .github/workflows/ai-chat.yml. Handles pull request comments that start with a command:
+# /ask, /review, /pause, /resume, /resolve, /learn, /tests, /docstrings, or /help.
 # Keep it in its own file: a skipped "ai-review" job on a comment event must never count as a passed review.
 name: AI chat
 
@@ -12,13 +13,19 @@ permissions: {}
 
 jobs:
   ai-chat:
-    if: ${{ (startsWith(github.event.comment.body, '/ask') || startsWith(github.event.comment.body, '/review') || startsWith(github.event.comment.body, '/help')) && (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request) }}
+    if: >-
+      ${{ (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request) && (
+      startsWith(github.event.comment.body, '/ask') || startsWith(github.event.comment.body, '/review') ||
+      startsWith(github.event.comment.body, '/help') || startsWith(github.event.comment.body, '/pause') ||
+      startsWith(github.event.comment.body, '/resume') || startsWith(github.event.comment.body, '/resolve') ||
+      startsWith(github.event.comment.body, '/learn') || startsWith(github.event.comment.body, '/test') ||
+      startsWith(github.event.comment.body, '/docstring')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      actions: write # /review re-runs the ai-review check
-      contents: read
-      issues: write
+      actions: write # /review and /resume re-run the ai-review check
+      contents: write # /tests pushes a branch with the tests, /resolve resolves comments; with "read", /tests posts a comment
+      issues: write # /learn keeps the team's rules in an issue
       pull-requests: write
     steps:
       - uses: Joelorbit/code-review@v2

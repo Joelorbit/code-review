@@ -1,0 +1,33 @@
+# Fork mode, part 2 of 2: copy to .github/workflows/ai-review.yml, replacing the normal one.
+# It starts when "AI review request" finishes, runs from your default branch with your secrets,
+# and reads the pull request through the API: it never checks out or runs the pull request's code.
+# It reports the "ai-review" check on the pull request; make that a required check.
+# Anyone who opens a pull request uses your API quota. GitHub asks you to approve runs for
+# first-time contributors by default (Settings, Actions, General); keep that on.
+name: AI review
+
+on:
+  workflow_run:
+    workflows: [AI review request]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ai-review-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      checks: write # reports the ai-review check on the pull request's commit
+      contents: write # lets it resolve its comments once fixed (GitHub requires this); it never pushes or runs your code
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: Joelorbit/code-review@v2
+        with:
+          api-key: ${{ secrets.GEMINI_API_KEY }}
