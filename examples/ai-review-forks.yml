@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       checks: write # reports the ai-review check on the pull request's commit
-      contents: read
+      contents: write # lets it resolve its comments once fixed (GitHub requires this); it never pushes or runs your code
       issues: write
       pull-requests: write
     steps:

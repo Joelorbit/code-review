@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: write # /review and /resume re-run the ai-review check
-      contents: write # /tests pushes a branch with the tests; with "read" it posts them as a comment
+      contents: write # /tests pushes a branch with the tests, /resolve resolves comments; with "read", /tests posts a comment
       issues: write # /learn keeps the team's rules in an issue
       pull-requests: write
     steps:

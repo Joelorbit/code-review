@@ -756,6 +756,7 @@ function previousFindings(state, mine, botLogin) {
   }
   return [...out.values()];
 }
+var RESOLVE_PERMISSIONS = 'GitHub lets a workflow resolve conversations only when its permissions include "contents: write" and "pull-requests: write".';
 var warnedResolve = false;
 async function closeThread(github, number, thread, reply) {
   const first = thread.comments[0];
@@ -766,9 +767,7 @@ async function closeThread(github, number, thread, reply) {
   } catch (error) {
     if (!warnedResolve) {
       warnedResolve = true;
-      console.log(
-        `::warning::Could not resolve a line comment thread: ${errorText(error)}. Check that the workflow has "pull-requests: write".`
-      );
+      console.log(`::warning::Could not resolve a line comment thread: ${errorText(error)}. ${RESOLVE_PERMISSIONS}`);
     }
     return false;
   }
@@ -911,7 +910,7 @@ async function review(number, config, github, run) {
     let resolved = 0;
     for (const id of fixed) {
       for (const thread of (mine.get(id) ?? []).filter((t) => !t.isResolved)) {
-        if (await closeThread(github, number, thread, `${icon("fixed")} Resolved in ${sha}.`)) resolved += 1;
+        if (await closeThread(github, number, thread, `${icon("fixed")} Fixed in ${sha}.`)) resolved += 1;
       }
     }
     const placed = placeFindings(tracked, built.commentable, open);
@@ -1140,7 +1139,7 @@ async function resolveAll(github, number, config) {
       if (error instanceof GitHubError && error.status === 403) {
         return noticeBody(
           "failed",
-          'I could not resolve the comments: the workflow token may not do that. Give the chat workflow "pull-requests: write".'
+          `I could not resolve the comments. ${RESOLVE_PERMISSIONS} Add both to the chat workflow.`
         );
       }
       throw error;

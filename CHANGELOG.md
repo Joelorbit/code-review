@@ -15,7 +15,7 @@ Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.0` (or a 
 - `setup.sh` offers every provider with a key.
 - The command line tries a local Ollama when no key is set and accepts `--base-url` and `--version`.
 
-Upgrading from 2.1: nothing breaks. For the new commands, copy the new [`examples/ai-chat.yml`](examples/ai-chat.yml): its `if:` lists them, and it adds `contents: write` for `/tests` and `issues: write` for `/learn`.
+Upgrading from 2.1: nothing breaks. For the new commands, copy the new [`examples/ai-chat.yml`](examples/ai-chat.yml): its `if:` lists them, and it adds `contents: write` for `/tests` and `/resolve` and `issues: write` for `/learn`. To have fixed comments resolved automatically, also copy the new [`examples/ai-review.yml`](examples/ai-review.yml): it asks for `contents: write`, which GitHub requires to resolve a conversation. Without it the reviewer replies in the fixed threads and leaves them open.
 
 ## 2.1.0 (2026-12-16)
 

@@ -262,7 +262,9 @@ Skip paths that are not worth a review with `ignore`, such as `docs/**,*.snap,ge
 
 Keep `ai-chat.yml` separate from `ai-review.yml`. A comment event would otherwise create a skipped `ai-review` check, and GitHub counts a skipped required check as passed.
 
-The chat workflow's permissions, each for one command: `actions: write` lets `/review` and `/resume` re-run the check, `contents: write` lets `/tests` push its branch, `issues: write` lets `/learn` keep its issue, and `pull-requests: write` posts the answers.
+The review workflow asks for `contents: write` only because GitHub requires it to resolve a conversation: the reviewer resolves its own line comments once they are fixed. It never pushes, and it never checks out or runs the pull request's code. With `contents: read` it still replies "Fixed in" with the commit in each fixed thread, and a person resolves it.
+
+The chat workflow's permissions, each for a command: `actions: write` lets `/review` and `/resume` re-run the check, `contents: write` lets `/tests` push its branch and `/resolve` resolve comments, `issues: write` lets `/learn` keep its issue, and `pull-requests: write` posts the answers.
 
 ## Inputs
 
@@ -291,7 +293,7 @@ Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 
 - Your code is sent only to the provider you choose, with your key, from your own workflow runs; this project runs no server. What the provider keeps is up to its terms, and some free tiers may use prompts to improve their models. For private code, read the terms, use a paid tier, or run Ollama.
 - Files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) are never sent, and known key formats in the diff are masked before anything leaves the runner. A leaked key in a diff is still reported as a blocker, with only its first characters shown.
-- Workflows use the smallest permissions that work, and only collaborators can run commands.
+- Workflows use the smallest permissions that work, and each one is explained in [Manual setup](#manual-setup). Only collaborators can run commands.
 - In fork mode the code of a pull request is never checked out or run.
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
