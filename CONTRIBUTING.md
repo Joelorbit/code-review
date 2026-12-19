@@ -4,6 +4,7 @@ Thanks for helping. Bug reports, ideas, and pull requests are all welcome.
 
 ## Before you start
 
+- For a question or an idea, start a thread in [Discussions](https://github.com/Joelorbit/code-review/discussions).
 - For a bug, open an issue with the [bug form](https://github.com/Joelorbit/code-review/issues/new?template=bug_report.yml). Never paste an API key, even a revoked one.
 - For a larger change, open an issue first so we can agree on the approach before you spend time on it.
 - Security problems go through [SECURITY.md](SECURITY.md), not public issues.

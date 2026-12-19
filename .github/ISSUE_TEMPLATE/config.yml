@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Ask a question
+    url: https://github.com/Joelorbit/code-review/discussions/categories/q-a
+    about: Questions about setup, providers, or a review's results.
   - name: Report a security problem
     url: https://github.com/Joelorbit/code-review/security/advisories/new
     about: Please report vulnerabilities privately, never in a public issue.
