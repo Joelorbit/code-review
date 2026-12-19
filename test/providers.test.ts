@@ -121,7 +121,8 @@ describe("OpenAI", () => {
 			response_format: { type: "json_schema", json_schema: { strict: true } },
 		});
 		expect(first?.body).toHaveProperty("max_completion_tokens");
-		const schema = JSON.stringify((first?.body.response_format as { json_schema: object }).json_schema);
+		const format = first?.body.response_format as { json_schema: object } | undefined;
+		const schema = JSON.stringify(format?.json_schema);
 		expect(schema).not.toMatch(/"\$schema"|"default"|"minimum"/);
 	});
 
