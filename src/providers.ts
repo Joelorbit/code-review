@@ -20,6 +20,7 @@ import {
 	SYSTEM_PROMPT,
 	splitDiff,
 } from "./review.js";
+import { HOMEPAGE } from "./version.js";
 
 export const PROVIDERS = [
 	"gemini",
@@ -641,7 +642,7 @@ const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 		maxOut: 16000,
 		alwaysList: true,
 		// OpenRouter lists apps by these headers; they carry no user data.
-		headers: { "HTTP-Referer": "https://github.com/Joelorbit/code-review", "X-OpenRouter-Title": "code-review" },
+		headers: { "HTTP-Referer": HOMEPAGE, "X-OpenRouter-Title": "code-review" },
 	},
 	deepseek: {
 		baseUrl: "https://api.deepseek.com",

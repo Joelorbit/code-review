@@ -15,6 +15,7 @@ import {
   assignIds,
   buildDiff,
   builtInChecks,
+  byline,
   chatBody,
   closedByReviewer,
   defuse,
@@ -50,7 +51,7 @@ import {
   walkthroughBody,
   walkthroughNotice,
   withoutSecrets
-} from "./chunks/chunk-PT67WCZD.mjs";
+} from "./chunks/chunk-OHW4OY37.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -1252,7 +1253,7 @@ ${value.summary}`, tests);
     "> [!NOTE]",
     "> Pull requests opened by GitHub Actions do not start workflows. Push a commit to this branch, or close and reopen this pull request, to run CI.",
     "",
-    `<sub>Written by ${model}.</sub>`
+    `<sub>${byline("Written", model)}</sub>`
   ].join("\n");
   try {
     const created = await github.createPullRequest(`Tests for #${number}: ${pr.title}`, body, branch, pr.head.ref);
@@ -1262,7 +1263,7 @@ ${value.summary}`, tests);
 
 ${list}
 
-<sub>Written by ${model}.</sub>`
+<sub>${byline("Written", model)}</sub>`
     );
   } catch (error) {
     if (!(error instanceof GitHubError) || error.status !== 403 && error.status !== 422) throw error;
@@ -1300,7 +1301,7 @@ function testsComment(value, tests, model, why) {
       "",
       ...blocks,
       "",
-      `<sub>Written by ${model}.</sub>`
+      `<sub>${byline("Written", model)}</sub>`
     ].join("\n")
   );
 }
@@ -1371,7 +1372,7 @@ ${DOCSTRING_MARKER}`
     pr.head.sha,
     `${icon("logo")} Docstrings for ${plural(comments.length, "changed definition")}. Use **Commit suggestion** on the ones you want, or add several to a batch.
 
-<sub>Written by ${model}.</sub>`,
+<sub>${byline("Written", model)}</sub>`,
     comments
   );
   return "";

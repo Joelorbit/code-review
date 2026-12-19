@@ -316,7 +316,7 @@ Honest about what this is not:
 
 `Joelorbit/code-review@v2` means "the newest 2.x release". The `v2` tag moves forward with every fix and feature that does not break your workflow, so you get them without editing anything. Breaking changes would come as `v3`, which you opt into.
 
-For a version that never changes, pin an exact release such as `@v2.2.2`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
+For a version that never changes, pin an exact release such as `@v2.2.3`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
 
 ## Contributing
 
@@ -332,7 +332,7 @@ npm run check   # lint, typecheck, tests, build
 To release: set `version` in `package.json` and `src/version.ts`, add a `CHANGELOG.md` entry, merge, then push the tag. The release workflow checks the build, publishes the GitHub release, and moves `v2`.
 
 ```bash
-git tag v2.2.2 && git push origin v2.2.2
+git tag v2.2.3 && git push origin v2.2.3
 ```
 
 ## License
