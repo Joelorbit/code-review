@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The first line of the run's log (code-review 2.2.2), or the output of code-review --version.
+      description: The first line of the run's log (code-review 2.2.3), or the output of code-review --version.
   - type: textarea
     id: log
     attributes:

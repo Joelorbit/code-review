@@ -5,6 +5,7 @@ import { geminiCandidates } from "../src/providers.js";
 import {
 	assignIds,
 	CLOSED_MARKER,
+	chatBody,
 	closedByReviewer,
 	findingId,
 	helpBody,
@@ -22,7 +23,7 @@ import {
 	walkthroughNotice,
 } from "../src/report.js";
 import { buildPrompt, type Finding, type ReviewResult, verdict } from "../src/review.js";
-import { VERSION } from "../src/version.js";
+import { HOMEPAGE, VERSION } from "../src/version.js";
 
 const firstGemini = (names: string[]) => geminiCandidates(names)[0] ?? null;
 
@@ -335,6 +336,20 @@ describe("helpBody and stepSummary", () => {
 		expect(summary).toContain("[#4](https://github.com/o/r/pull/4) · commit `abcdef1`");
 		expect(summary).toContain("Null \\| deref");
 		expect(summary).not.toContain("| Nit |");
+	});
+});
+
+describe("footers", () => {
+	it("credit the model and link the project", () => {
+		const link = `with <a href="${HOMEPAGE}">code-review</a>.`;
+		expect(reviewBody(result([]), "APPROVE", placeFindings([], new Map()), "m")).toContain(`Reviewed by m ${link}`);
+		expect(walkthroughBody(result([]), "APPROVE", { sha: "a", model: "m", issues: new Map(), findings: [] })).toContain(
+			`Reviewed by m ${link}`,
+		);
+		expect(chatBody("Yes.", "m")).toContain(`Answered by m ${link}`);
+		expect(
+			stepSummary(result([]), "APPROVE", "abcdef1", "m", { number: 1, url: "https://github.com/o/r/pull/1" }),
+		).toContain(`Reviewed by m ${link}`);
 	});
 });
 

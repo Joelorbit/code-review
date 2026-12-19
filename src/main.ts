@@ -57,6 +57,7 @@ import {
 } from "./providers.js";
 import {
 	assignIds,
+	byline,
 	CLOSED_MARKER,
 	chatBody,
 	closedByReviewer,
@@ -968,13 +969,13 @@ async function writeTests(github: GitHub, number: number, config: Config): Promi
 		"> [!NOTE]",
 		"> Pull requests opened by GitHub Actions do not start workflows. Push a commit to this branch, or close and reopen this pull request, to run CI.",
 		"",
-		`<sub>Written by ${model}.</sub>`,
+		`<sub>${byline("Written", model)}</sub>`,
 	].join("\n");
 	try {
 		const created = await github.createPullRequest(`Tests for #${number}: ${pr.title}`, body, branch, pr.head.ref);
 		return noticeBody(
 			"approved",
-			`Opened #${created.number} with ${plural(tests.length, "test file")} (${value.framework}) for this branch.\n\n${list}\n\n<sub>Written by ${model}.</sub>`,
+			`Opened #${created.number} with ${plural(tests.length, "test file")} (${value.framework}) for this branch.\n\n${list}\n\n<sub>${byline("Written", model)}</sub>`,
 		);
 	} catch (error) {
 		if (!(error instanceof GitHubError) || (error.status !== 403 && error.status !== 422)) throw error;
@@ -1011,7 +1012,7 @@ function testsComment(value: TestsResult, tests: TestsResult["files"], model: st
 			"",
 			...blocks,
 			"",
-			`<sub>Written by ${model}.</sub>`,
+			`<sub>${byline("Written", model)}</sub>`,
 		].join("\n"),
 	);
 }
@@ -1073,7 +1074,7 @@ async function writeDocstrings(github: GitHub, number: number, config: Config): 
 		github,
 		number,
 		pr.head.sha,
-		`${icon("logo")} Docstrings for ${plural(comments.length, "changed definition")}. Use **Commit suggestion** on the ones you want, or add several to a batch.\n\n<sub>Written by ${model}.</sub>`,
+		`${icon("logo")} Docstrings for ${plural(comments.length, "changed definition")}. Use **Commit suggestion** on the ones you want, or add several to a batch.\n\n<sub>${byline("Written", model)}</sub>`,
 		comments,
 	);
 	return "";

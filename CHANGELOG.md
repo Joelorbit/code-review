@@ -1,6 +1,10 @@
 # Changelog
 
-Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.2` (or a commit SHA) to stay on one version.
+Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.3` (or a commit SHA) to stay on one version.
+
+## 2.2.3 (2026-12-19)
+
+- The footer of each comment links to the project: "Reviewed by _model_ with code-review". People who see a review in a pull request can find where it came from.
 
 ## 2.2.2 (2026-12-19)
 

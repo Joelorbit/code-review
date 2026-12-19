@@ -1,6 +1,6 @@
 import type { ReviewComment } from "./github.js";
 import type { Finding, PreviousFinding, ReviewResult } from "./review.js";
-import { VERSION } from "./version.js";
+import { HOMEPAGE, VERSION } from "./version.js";
 
 export const MARKER = "<!-- code-review-bot -->";
 /** Marks the walkthrough comment, which is edited in place on every review. */
@@ -320,7 +320,7 @@ export function reviewBody(
 		"",
 		"The walkthrough comment above has the summary of this pull request.",
 		"",
-		`<sub>Reviewed by ${model}. Every push is reviewed again. Comment <code>/help</code> for the commands.</sub>`,
+		`<sub>${byline("Reviewed", model)} Every push is reviewed again. Comment <code>/help</code> for the commands.</sub>`,
 	);
 	return lines.join("\n");
 }
@@ -442,7 +442,7 @@ export function walkthroughBody(result: ReviewResult, decision: Verdict, info: W
 		"",
 		"</details>",
 		"",
-		`<sub>Reviewed by ${info.model}.</sub>`,
+		`<sub>${byline("Reviewed", info.model)}</sub>`,
 	);
 
 	const state: ReviewState = {
@@ -474,12 +474,17 @@ export function readState(body: string | null | undefined): ReviewState | null {
 	}
 }
 
+/** The footer's credit line, which links the project. */
+export function byline(verb: string, model: string): string {
+	return `${verb} by ${model} with <a href="${HOMEPAGE}">code-review</a>.`;
+}
+
 export function chatBody(answer: string, model: string): string {
 	return [
 		CHAT_MARKER,
 		answer.trim(),
 		"",
-		`<sub>Answered by ${model}. This does not change the review verdict.</sub>`,
+		`<sub>${byline("Answered", model)} This does not change the review verdict.</sub>`,
 	].join("\n");
 }
 
@@ -545,7 +550,7 @@ export function stepSummary(
 			lines.push(`| ${icon(f.severity)} ${SEVERITY_NAME[f.severity]} | \`${cell(location(f))}\` | ${cell(f.title)} |`);
 		}
 	}
-	lines.push("", `<sub>Reviewed by ${model}.</sub>`, "");
+	lines.push("", `<sub>${byline("Reviewed", model)}</sub>`, "");
 	return lines.join("\n");
 }
 

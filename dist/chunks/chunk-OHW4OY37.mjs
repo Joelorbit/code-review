@@ -35453,6 +35453,10 @@ async function gatherContext(source, files, options) {
   };
 }
 
+// src/version.ts
+var VERSION = "2.2.3";
+var HOMEPAGE = "https://github.com/Joelorbit/code-review";
+
 // node_modules/@anthropic-ai/sdk/lib/internal/zod.mjs
 function zodToJSONSchema(schema) {
   if (!schema._zod) {
@@ -63595,7 +63599,7 @@ var PRESETS = {
     maxOut: 16e3,
     alwaysList: true,
     // OpenRouter lists apps by these headers; they carry no user data.
-    headers: { "HTTP-Referer": "https://github.com/Joelorbit/code-review", "X-OpenRouter-Title": "code-review" }
+    headers: { "HTTP-Referer": HOMEPAGE, "X-OpenRouter-Title": "code-review" }
   },
   deepseek: {
     baseUrl: "https://api.deepseek.com",
@@ -63955,9 +63959,6 @@ ${JSON.stringify(schema)}` : request.system;
   throw new ReviewError(`${lastProblem} Re-run later.`);
 }
 
-// src/version.ts
-var VERSION = "2.2.2";
-
 // src/report.ts
 var MARKER = "<!-- code-review-bot -->";
 var WALKTHROUGH_MARKER = "<!-- code-review:walkthrough -->";
@@ -64172,7 +64173,7 @@ function reviewBody(result, decision, placed, model, extras = { resolved: 0, lin
     "",
     "The walkthrough comment above has the summary of this pull request.",
     "",
-    `<sub>Reviewed by ${model}. Every push is reviewed again. Comment <code>/help</code> for the commands.</sub>`
+    `<sub>${byline("Reviewed", model)} Every push is reviewed again. Comment <code>/help</code> for the commands.</sub>`
   );
   return lines.join("\n");
 }
@@ -64258,7 +64259,7 @@ function walkthroughBody(result, decision, info) {
     "",
     "</details>",
     "",
-    `<sub>Reviewed by ${info.model}.</sub>`
+    `<sub>${byline("Reviewed", info.model)}</sub>`
   );
   const state = {
     sha: info.sha,
@@ -64282,12 +64283,15 @@ function readState(body) {
     return null;
   }
 }
+function byline(verb, model) {
+  return `${verb} by ${model} with <a href="${HOMEPAGE}">code-review</a>.`;
+}
 function chatBody(answer, model) {
   return [
     CHAT_MARKER,
     answer.trim(),
     "",
-    `<sub>Answered by ${model}. This does not change the review verdict.</sub>`
+    `<sub>${byline("Answered", model)} This does not change the review verdict.</sub>`
   ].join("\n");
 }
 function noticeBody(kind, text) {
@@ -64342,7 +64346,7 @@ function stepSummary(result, decision, sha, model, pull) {
       lines.push(`| ${icon(f.severity)} ${SEVERITY_NAME[f.severity]} | \`${cell(location(f))}\` | ${cell(f.title)} |`);
     }
   }
-  lines.push("", `<sub>Reviewed by ${model}.</sub>`, "");
+  lines.push("", `<sub>${byline("Reviewed", model)}</sub>`, "");
   return lines.join("\n");
 }
 var ANSI = (code) => (text) => `\x1B[${code}m${text}\x1B[0m`;
@@ -64412,6 +64416,7 @@ export {
   buildDiff,
   readGuidelines,
   gatherContext,
+  VERSION,
   PROVIDERS,
   EFFORTS,
   PROVIDER_INFO,
@@ -64422,7 +64427,6 @@ export {
   generateReview,
   generateAnswer,
   generateStructured,
-  VERSION,
   WALKTHROUGH_MARKER,
   icon,
   fence,
@@ -64440,6 +64444,7 @@ export {
   walkthroughNotice,
   walkthroughBody,
   readState,
+  byline,
   chatBody,
   noticeBody,
   helpBody,
