@@ -1,6 +1,16 @@
 # Changelog
 
-Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.1` (or a commit SHA) to stay on one version.
+Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.2` (or a commit SHA) to stay on one version.
+
+## 2.2.2 (2026-12-19)
+
+Security fixes; upgrading needs no change to your workflows.
+
+- Files that look like secrets (`.env`, `*.pem`, `credentials.json`, and the others in the README) now reach the provider by name only from the GitHub Action too, as they already did from the command line. Before, their contents went into reviews, `/ask`, `/tests`, and `/docstrings`. An imported secrets file is never read as context. The built-in checks still scan them for leaked keys.
+- Known key formats are masked in the whole prompt, not only in the diff and files: the title, description, linked issues and tickets, rules files, learnings, and commit messages on the command line.
+- Text in a pull request can no longer close the tags that mark it as data in the prompt, so it cannot pass itself off as instructions.
+- The first line of each run's log names the version, for bug reports. A new Discussions form takes questions.
+- Releases are verified with read-only access before a separate job publishes them, and the workflows' actions are pinned to commits.
 
 ## 2.2.1 (2026-12-19)
 

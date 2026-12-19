@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { aliasesFromTsconfig, askedQuestion, importedFiles, linkedIssues, listableTree } from "../src/context.js";
+import { buildDiff, gatherContext, type Source, withoutSecrets } from "../src/gather.js";
 
 describe("linkedIssues", () => {
 	it("finds #refs and issue URLs, marks closing keywords, skips the PR itself", () => {
@@ -77,5 +78,42 @@ describe("listableTree", () => {
 		expect(
 			listableTree(["src/a.ts", "node_modules/x/i.js", "dist/index.mjs", "logo.png", "yarn.lock", "README.md"]),
 		).toEqual(["src/a.ts", "README.md"]);
+	});
+});
+
+describe("secrets files", () => {
+	const added = (filename: string, patch: string) => ({ filename, status: "added", additions: 1, deletions: 0, patch });
+	const env = added(".env", "@@ -0,0 +1 @@\n+DB_PASSWORD=hunter2");
+
+	it("go to the provider by name only", () => {
+		const { diff } = buildDiff(withoutSecrets([env, added("src/a.ts", "@@ -0,0 +1 @@\n+export const a = 1;")]));
+		expect(diff).toContain(
+			"diff --git a/.env b/.env (added, +1 -0)\n(contents withheld: it looks like a secrets file)",
+		);
+		expect(diff).not.toContain("hunter2");
+		expect(diff).toContain("export const a = 1;");
+	});
+
+	it("are never read as changed files or as imported files", async () => {
+		const disk: Record<string, string> = {
+			".env": "DB_PASSWORD=hunter2",
+			"src/a.ts": 'import creds from "./credentials.json";\nexport const a = creds;',
+			"src/credentials.json": '{ "client_secret": "hunter2" }',
+		};
+		const read: string[] = [];
+		const source: Source = {
+			read: async (path) => {
+				read.push(path);
+				return disk[path] ?? null;
+			},
+			tree: async () => Object.keys(disk),
+			readGuideline: async () => null,
+		};
+		const files = [env, added("src/a.ts", "@@ -0,0 +1,2 @@\n+import creds from './credentials.json';")];
+		const gathered = await gatherContext(source, files, { maxContextChars: 100_000, guidelinePaths: [] });
+		expect(gathered.files.map((f) => f.path)).toEqual(["src/a.ts"]);
+		expect(gathered.related).toEqual([]);
+		expect(read).not.toContain(".env");
+		expect(read).not.toContain("src/credentials.json");
 	});
 });

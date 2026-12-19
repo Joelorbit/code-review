@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { builtInChecks, maskSecrets, mergeChecks } from "./checks.js";
 import { linkedIssues, parseCommand, ticketKeys } from "./context.js";
-import { ignoredBy } from "./diff.js";
+import { ignoredBy, isSecretFile } from "./diff.js";
 import {
 	buildDocstringsPrompt,
 	buildTestsPrompt,
@@ -20,6 +20,7 @@ import {
 	readGuidelines,
 	reviewable,
 	type Source,
+	withoutSecrets,
 } from "./gather.js";
 import {
 	GitHub,
@@ -455,7 +456,8 @@ async function review(number: number, config: Config, github: GitHub, run: RunIn
 		});
 		return;
 	}
-	const diff = maskSecrets(built.diff);
+	// The built-in checks still scan secrets files here; the model sees only their names.
+	const diff = maskSecrets(buildDiff(withoutSecrets(files)).diff);
 
 	const saved = stateLine(state, walkthrough?.body);
 	const writeWalkthrough = async (body: string) => {
@@ -755,7 +757,7 @@ async function answer(
 	if (!question) return noticeBody("unclear", "Add a question after `/ask`, for example `/ask why is this a blocker?`");
 	requireKey(config);
 	const pr = await github.pullRequest(number);
-	const files = reviewable(await github.changedFiles(number), config.ignored);
+	const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
 	const diff = maskSecrets(truncateDiff(buildDiff(files).diff, config.maxDiffChars));
 
 	const conversation = await github.issueComments(number);
@@ -770,7 +772,7 @@ async function answer(
 			.sort((a, b) => a.id - b.id);
 		location = comment.path ? `${comment.path}:${comment.line ?? ""}` : undefined;
 		thread = [
-			comment.diff_hunk ? `Code under discussion:\n${comment.diff_hunk}` : "",
+			comment.diff_hunk && !isSecretFile(comment.path ?? "") ? `Code under discussion:\n${comment.diff_hunk}` : "",
 			...comments
 				.filter((c) => c.id !== comment.id)
 				.map((c) => `${c.user?.login ?? "someone"}: ${c.body.slice(0, 3000)}`),
@@ -900,7 +902,7 @@ async function learn(
 async function writeTests(github: GitHub, number: number, config: Config): Promise<string> {
 	requireKey(config);
 	const pr = await github.pullRequest(number);
-	const files = reviewable(await github.changedFiles(number), config.ignored);
+	const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
 	const raw = buildDiff(files).diff;
 	if (!raw) return noticeBody("unclear", "There are no reviewable changes to write tests for.");
 	const source = pullRequestSource(github, pr);
@@ -1017,7 +1019,7 @@ function testsComment(value: TestsResult, tests: TestsResult["files"], model: st
 async function writeDocstrings(github: GitHub, number: number, config: Config): Promise<string> {
 	requireKey(config);
 	const pr = await github.pullRequest(number);
-	const files = reviewable(await github.changedFiles(number), config.ignored);
+	const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
 	const built = buildDiff(files);
 	if (!built.diff) return noticeBody("unclear", "There are no reviewable changes to document.");
 	const source = pullRequestSource(github, pr);

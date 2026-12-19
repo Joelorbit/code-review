@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type SourceFile, tag } from "./review.js";
+import { defuse, type SourceFile, tag } from "./review.js";
 
 export const TestsResult = z.object({
 	summary: z.string().describe("What the new tests cover and how to run them, in two or three sentences."),
@@ -91,7 +91,7 @@ export function buildTestsPrompt(input: {
 		tag(
 			"pull_request",
 			{},
-			`<title>${input.title}</title>\n<description>\n${input.description || "(none)"}\n</description>`,
+			`<title>${defuse("title", input.title)}</title>\n<description>\n${defuse("description", input.description || "(none)")}\n</description>`,
 		),
 		...input.examples.map((f) => tag("example_test", { path: f.path }, f.content)),
 		...input.files.map((f) => tag("file", { path: f.path }, f.content)),
@@ -104,7 +104,7 @@ export function buildTestsPrompt(input: {
 
 export function buildDocstringsPrompt(input: { title: string; diff: string; files: SourceFile[] }): string {
 	return [
-		tag("pull_request", {}, `<title>${input.title}</title>`),
+		tag("pull_request", {}, `<title>${defuse("title", input.title)}</title>`),
 		...input.files.map((f) => tag("file", { path: f.path }, f.content)),
 		tag("diff", {}, input.diff),
 		"Write the missing docstrings for the changed definitions.",

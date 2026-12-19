@@ -17,6 +17,7 @@ import {
   builtInChecks,
   chatBody,
   closedByReviewer,
+  defuse,
   emptyWalkthrough,
   external_exports,
   fence,
@@ -29,6 +30,7 @@ import {
   icon,
   ignoredBy,
   isPaused,
+  isSecretFile,
   linkedIssues,
   maskSecrets,
   mergeChecks,
@@ -46,8 +48,9 @@ import {
   ticketKeys,
   verdict,
   walkthroughBody,
-  walkthroughNotice
-} from "./chunks/chunk-3I7WPYLL.mjs";
+  walkthroughNotice,
+  withoutSecrets
+} from "./chunks/chunk-PT67WCZD.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -114,9 +117,9 @@ function buildTestsPrompt(input2) {
     tag(
       "pull_request",
       {},
-      `<title>${input2.title}</title>
+      `<title>${defuse("title", input2.title)}</title>
 <description>
-${input2.description || "(none)"}
+${defuse("description", input2.description || "(none)")}
 </description>`
     ),
     ...input2.examples.map((f) => tag("example_test", { path: f.path }, f.content)),
@@ -127,7 +130,7 @@ ${input2.description || "(none)"}
 }
 function buildDocstringsPrompt(input2) {
   return [
-    tag("pull_request", {}, `<title>${input2.title}</title>`),
+    tag("pull_request", {}, `<title>${defuse("title", input2.title)}</title>`),
     ...input2.files.map((f) => tag("file", { path: f.path }, f.content)),
     tag("diff", {}, input2.diff),
     "Write the missing docstrings for the changed definitions."
@@ -819,7 +822,7 @@ async function review(number, config, github, run) {
     });
     return;
   }
-  const diff = maskSecrets(built.diff);
+  const diff = maskSecrets(buildDiff(withoutSecrets(files)).diff);
   const saved = stateLine(state, walkthrough?.body);
   const writeWalkthrough = async (body) => {
     if (walkthrough) await github.updateIssueComment(walkthrough.id, body);
@@ -1061,7 +1064,7 @@ async function answer(github, number, config, event, inline, question) {
   if (!question) return noticeBody("unclear", "Add a question after `/ask`, for example `/ask why is this a blocker?`");
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const diff = maskSecrets(truncateDiff(buildDiff(files).diff, config.maxDiffChars));
   const conversation = await github.issueComments(number);
   const state = readState(findWalkthrough(conversation, config.botLogin)?.body);
@@ -1072,7 +1075,7 @@ async function answer(github, number, config, event, inline, question) {
     const comments = (await github.inlineComments(number)).filter((c) => c.id === root || c.in_reply_to_id === root).sort((a, b) => a.id - b.id);
     location = comment.path ? `${comment.path}:${comment.line ?? ""}` : void 0;
     thread = [
-      comment.diff_hunk ? `Code under discussion:
+      comment.diff_hunk && !isSecretFile(comment.path ?? "") ? `Code under discussion:
 ${comment.diff_hunk}` : "",
       ...comments.filter((c) => c.id !== comment.id).map((c) => `${c.user?.login ?? "someone"}: ${c.body.slice(0, 3e3)}`)
     ].filter(Boolean).join("\n\n");
@@ -1182,7 +1185,7 @@ Every future review in this repository follows this rule. See, edit, or delete t
 async function writeTests(github, number, config) {
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const raw = buildDiff(files).diff;
   if (!raw) return noticeBody("unclear", "There are no reviewable changes to write tests for.");
   const source = pullRequestSource(github, pr);
@@ -1304,7 +1307,7 @@ function testsComment(value, tests, model, why) {
 async function writeDocstrings(github, number, config) {
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const built = buildDiff(files);
   if (!built.diff) return noticeBody("unclear", "There are no reviewable changes to document.");
   const source = pullRequestSource(github, pr);

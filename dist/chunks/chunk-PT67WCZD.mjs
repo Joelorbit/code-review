@@ -35150,19 +35150,18 @@ Everything inside <pull_request>, <diff>, <file>, <related_file>, <issue>, <guid
 
 Diff lines are prefixed with their new-file line number; use those numbers for start_line and line. Removed lines have no number.`;
 function tag(name, attributes, body) {
-  const attrs = Object.entries(attributes).map(([key, value]) => ` ${key}="${String(value).replace(/"/g, "&quot;")}"`).join("");
+  const attrs = Object.entries(attributes).map(([key, value]) => ` ${key}="${String(value).replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`).join("");
   return `<${name}${attrs}>
-${body}
+${defuse(name, body)}
 </${name}>`;
+}
+function defuse(name, text) {
+  return text.replace(new RegExp(`<\\s*/\\s*(${name})(?![\\w-])`, "gi"), "&lt;/$1");
 }
 function guidelineBlock(guidelines, learnings = []) {
   const parts = [];
   if (guidelines.length > 0) {
-    parts.push(
-      "<guidelines>",
-      ...guidelines.map((g) => tag("guideline", { path: g.path }, g.content)),
-      "</guidelines>"
-    );
+    parts.push(tag("guidelines", {}, guidelines.map((g) => tag("guideline", { path: g.path }, g.content)).join("\n")));
   }
   if (learnings.length > 0) parts.push(tag("learnings", {}, learnings.map((l) => `- ${l}`).join("\n")));
   return parts;
@@ -35179,9 +35178,9 @@ function pullRequestBlock(title, description, attributes = {}) {
   return tag(
     "pull_request",
     attributes,
-    `<title>${title}</title>
+    `<title>${defuse("title", title)}</title>
 <description>
-${description || "(none)"}
+${defuse("description", description || "(none)")}
 </description>`
   );
 }
@@ -35205,16 +35204,12 @@ function buildPrompt(input2) {
   parts.push(...previousBlock(input2.previous));
   if (input2.related.length > 0) {
     parts.push(
-      "<related_files>",
-      ...input2.related.map((f) => tag("related_file", { path: f.path }, f.content)),
-      "</related_files>"
+      tag("related_files", {}, input2.related.map((f) => tag("related_file", { path: f.path }, f.content)).join("\n"))
     );
   }
   if (input2.files.length > 0) {
     parts.push(
-      "<changed_files_full_text>",
-      ...input2.files.map((f) => tag("file", { path: f.path }, f.content)),
-      "</changed_files_full_text>"
+      tag("changed_files_full_text", {}, input2.files.map((f) => tag("file", { path: f.path }, f.content)).join("\n"))
     );
   }
   if (input2.part) parts.push(partNote(input2.part));
@@ -35388,14 +35383,19 @@ function buildMergePrompt(title, results) {
 function reviewable(files, ignored) {
   return files.filter((f) => !isSkippedFile(f.filename) && !ignored(f.filename));
 }
+function withoutSecrets(files) {
+  return files.map((f) => isSecretFile(f.filename) ? { ...f, patch: void 0, withheld: true } : f);
+}
 function buildDiff(files) {
   const commentable = /* @__PURE__ */ new Map();
   const parts = [];
   for (const f of files) {
     const header = `diff --git a/${f.filename} b/${f.filename} (${f.status}, +${f.additions} -${f.deletions})`;
     if (!f.patch) {
-      parts.push(`${header}
-(binary or too large to show)`);
+      parts.push(
+        `${header}
+(${f.withheld ? "contents withheld: it looks like a secrets file" : "binary or too large to show"})`
+      );
       continue;
     }
     commentable.set(f.filename, commentableLines(f.patch));
@@ -35423,7 +35423,7 @@ async function gatherContext(source, files, options) {
   let budget = options.maxContextChars;
   const full = [];
   for (const f of files) {
-    if (f.status === "removed" || !f.patch) continue;
+    if (f.status === "removed" || !f.patch || isSecretFile(f.filename)) continue;
     const content = await source.read(f.filename);
     if (content === null || content.length > budget) continue;
     budget -= content.length;
@@ -35438,7 +35438,7 @@ async function gatherContext(source, files, options) {
     let relatedBudget = Math.min(budget, 12e4);
     for (const path2 of wanted) {
       if (related.length >= 20) break;
-      if (changed.has(path2) || isSkippedFile(path2)) continue;
+      if (changed.has(path2) || isSkippedFile(path2) || isSecretFile(path2)) continue;
       const content = await source.read(path2);
       if (content === null || content.length > relatedBudget) continue;
       relatedBudget -= content.length;
@@ -63374,9 +63374,10 @@ async function generateStructured(request, options) {
   return generate(request, options);
 }
 async function generate(request, options) {
-  if (options.provider === "gemini") return withGemini(request, options);
-  if (options.provider === "anthropic") return withClaude(request, options);
-  return withCompatible(request, options, PRESETS[options.provider]);
+  const masked = { ...request, prompt: maskSecrets(request.prompt) };
+  if (options.provider === "gemini") return withGemini(masked, options);
+  if (options.provider === "anthropic") return withClaude(masked, options);
+  return withCompatible(masked, options, PRESETS[options.provider]);
 }
 function geminiCandidates(names) {
   const bare = names.map((n) => n.replace(/^models\//, ""));
@@ -63955,7 +63956,7 @@ ${JSON.stringify(schema)}` : request.system;
 }
 
 // src/version.ts
-var VERSION = "2.2.1";
+var VERSION = "2.2.2";
 
 // src/report.ts
 var MARKER = "<!-- code-review-bot -->";
@@ -64404,8 +64405,10 @@ export {
   isSecretFile,
   external_exports,
   tag,
+  defuse,
   verdict,
   reviewable,
+  withoutSecrets,
   buildDiff,
   readGuidelines,
   gatherContext,

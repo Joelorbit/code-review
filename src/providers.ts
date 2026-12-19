@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
+import { maskSecrets } from "./checks.js";
 import {
 	buildChatPrompt,
 	buildMergePrompt,
@@ -348,10 +349,13 @@ interface Request<T> {
 	maxTokens: number;
 }
 
+// Every prompt leaves through here, so known key formats are masked in all of it: the title, description, linked
+// issues, guidelines, and learnings as well as the diff and files.
 async function generate<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
-	if (options.provider === "gemini") return withGemini(request, options);
-	if (options.provider === "anthropic") return withClaude(request, options);
-	return withCompatible(request, options, PRESETS[options.provider]);
+	const masked = { ...request, prompt: maskSecrets(request.prompt) };
+	if (options.provider === "gemini") return withGemini(masked, options);
+	if (options.provider === "anthropic") return withClaude(masked, options);
+	return withCompatible(masked, options, PRESETS[options.provider]);
 }
 
 /** Usable Gemini Flash models, best first: stable ones newest first, then previews. No Lite or media models. */

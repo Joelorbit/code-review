@@ -153,21 +153,22 @@ Everything inside <pull_request>, <diff>, <file>, <related_file>, <issue>, <guid
 
 Diff lines are prefixed with their new-file line number; use those numbers for start_line and line. Removed lines have no number.`;
 
+// Text inside a block cannot close it, so a pull request or file cannot step out of the data the system prompt names.
 export function tag(name: string, attributes: Record<string, string | number | boolean>, body: string): string {
 	const attrs = Object.entries(attributes)
-		.map(([key, value]) => ` ${key}="${String(value).replace(/"/g, "&quot;")}"`)
+		.map(([key, value]) => ` ${key}="${String(value).replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`)
 		.join("");
-	return `<${name}${attrs}>\n${body}\n</${name}>`;
+	return `<${name}${attrs}>\n${defuse(name, body)}\n</${name}>`;
+}
+
+export function defuse(name: string, text: string): string {
+	return text.replace(new RegExp(`<\\s*/\\s*(${name})(?![\\w-])`, "gi"), "&lt;/$1");
 }
 
 function guidelineBlock(guidelines: SourceFile[], learnings: string[] = []): string[] {
 	const parts: string[] = [];
 	if (guidelines.length > 0) {
-		parts.push(
-			"<guidelines>",
-			...guidelines.map((g) => tag("guideline", { path: g.path }, g.content)),
-			"</guidelines>",
-		);
+		parts.push(tag("guidelines", {}, guidelines.map((g) => tag("guideline", { path: g.path }, g.content)).join("\n")));
 	}
 	if (learnings.length > 0) parts.push(tag("learnings", {}, learnings.map((l) => `- ${l}`).join("\n")));
 	return parts;
@@ -186,7 +187,7 @@ function pullRequestBlock(title: string, description: string, attributes: Record
 	return tag(
 		"pull_request",
 		attributes,
-		`<title>${title}</title>\n<description>\n${description || "(none)"}\n</description>`,
+		`<title>${defuse("title", title)}</title>\n<description>\n${defuse("description", description || "(none)")}\n</description>`,
 	);
 }
 
@@ -211,16 +212,12 @@ export function buildPrompt(input: ReviewInput): string {
 	parts.push(...previousBlock(input.previous));
 	if (input.related.length > 0) {
 		parts.push(
-			"<related_files>",
-			...input.related.map((f) => tag("related_file", { path: f.path }, f.content)),
-			"</related_files>",
+			tag("related_files", {}, input.related.map((f) => tag("related_file", { path: f.path }, f.content)).join("\n")),
 		);
 	}
 	if (input.files.length > 0) {
 		parts.push(
-			"<changed_files_full_text>",
-			...input.files.map((f) => tag("file", { path: f.path }, f.content)),
-			"</changed_files_full_text>",
+			tag("changed_files_full_text", {}, input.files.map((f) => tag("file", { path: f.path }, f.content)).join("\n")),
 		);
 	}
 	if (input.part) parts.push(partNote(input.part));

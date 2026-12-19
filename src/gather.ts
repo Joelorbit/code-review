@@ -1,5 +1,5 @@
 import { aliasesFromTsconfig, importedFiles, listableTree } from "./context.js";
-import { commentableLines, isSkippedFile, numberPatch } from "./diff.js";
+import { commentableLines, isSecretFile, isSkippedFile, numberPatch } from "./diff.js";
 import type { SourceFile } from "./review.js";
 
 export interface Source {
@@ -15,10 +15,16 @@ export interface Changed {
 	additions: number;
 	deletions: number;
 	patch?: string;
+	withheld?: boolean;
 }
 
 export function reviewable<T extends Changed>(files: T[], ignored: (path: string) => boolean): T[] {
 	return files.filter((f) => !isSkippedFile(f.filename) && !ignored(f.filename));
+}
+
+/** A file that looks like it holds secrets goes to the provider by name only; its contents stay where the review runs. */
+export function withoutSecrets<T extends Changed>(files: T[]): T[] {
+	return files.map((f) => (isSecretFile(f.filename) ? { ...f, patch: undefined, withheld: true } : f));
 }
 
 export function buildDiff(files: Changed[]): { diff: string; commentable: Map<string, Set<number>> } {
@@ -27,7 +33,9 @@ export function buildDiff(files: Changed[]): { diff: string; commentable: Map<st
 	for (const f of files) {
 		const header = `diff --git a/${f.filename} b/${f.filename} (${f.status}, +${f.additions} -${f.deletions})`;
 		if (!f.patch) {
-			parts.push(`${header}\n(binary or too large to show)`);
+			parts.push(
+				`${header}\n(${f.withheld ? "contents withheld: it looks like a secrets file" : "binary or too large to show"})`,
+			);
 			continue;
 		}
 		commentable.set(f.filename, commentableLines(f.patch));
@@ -68,7 +76,7 @@ export async function gatherContext(
 	let budget = options.maxContextChars;
 	const full: SourceFile[] = [];
 	for (const f of files) {
-		if (f.status === "removed" || !f.patch) continue;
+		if (f.status === "removed" || !f.patch || isSecretFile(f.filename)) continue;
 		const content = await source.read(f.filename);
 		if (content === null || content.length > budget) continue;
 		budget -= content.length;
@@ -84,7 +92,7 @@ export async function gatherContext(
 		let relatedBudget = Math.min(budget, 120_000);
 		for (const path of wanted) {
 			if (related.length >= 20) break;
-			if (changed.has(path) || isSkippedFile(path)) continue;
+			if (changed.has(path) || isSkippedFile(path) || isSecretFile(path)) continue;
 			const content = await source.read(path);
 			if (content === null || content.length > relatedBudget) continue;
 			relatedBudget -= content.length;

@@ -94,6 +94,20 @@ afterEach(() => {
 });
 vi.spyOn(console, "log").mockImplementation(() => undefined);
 
+describe("masking", () => {
+	it("masks known key formats anywhere in the prompt, not only in the diff", async () => {
+		const token = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+		const sent = mockApi(null, [answer]);
+		await generateReview(
+			{ ...input, title: `Rotate ${token}`, description: `CI log: token=${token}`, learnings: [`Never log ${token}`] },
+			options("openai-compatible", { baseUrl: "http://llm.test/v1", model: "m" }),
+		);
+		const prompt = JSON.stringify(sent[0]?.body.messages);
+		expect(prompt).not.toContain(token);
+		expect(prompt.split("[masked]").length - 1).toBe(3);
+	});
+});
+
 describe("provider list", () => {
 	it("names a key, a key page, and a label for every provider", () => {
 		for (const provider of PROVIDERS) {
