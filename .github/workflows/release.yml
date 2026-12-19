@@ -1,21 +1,25 @@
-# Push a version tag such as v2.1.0 to release it. This checks the build,
-# publishes a GitHub release with the changelog entry, and moves the major
-# tag (v2) to it, so workflows that use @v2 get the new version.
+# Push a version tag such as v2.2.2 to release it. "verify" checks the build with
+# read-only access; then "publish", which installs nothing, creates the release
+# from the changelog entry and moves the major tag (v2) so @v2 gets the new version.
 name: Release
 
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
@@ -25,6 +29,15 @@ jobs:
         run: npm run build && git diff --exit-code dist/
       - name: The tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

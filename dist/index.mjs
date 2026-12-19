@@ -10,6 +10,7 @@ import {
   PROVIDERS,
   PROVIDER_INFO,
   ReviewError,
+  VERSION,
   WALKTHROUGH_MARKER,
   assignIds,
   buildDiff,
@@ -1415,6 +1416,7 @@ async function findPullForRun(github, run) {
   return (await github.openPulls()).find((p) => p.head.sha === run.head_sha) ?? null;
 }
 async function main() {
+  console.log(`code-review ${VERSION}`);
   const eventName = process.env.GITHUB_EVENT_NAME ?? "";
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
   const config = readConfig();

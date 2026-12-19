@@ -82,6 +82,7 @@ import {
 } from "./report.js";
 import { type LinkedIssue, type PreviousFinding, type ReviewResult, type SourceFile, verdict } from "./review.js";
 import { fetchTickets, type TicketConfig } from "./tickets.js";
+import { VERSION } from "./version.js";
 
 function input(name: string, fallback = ""): string {
 	const value = process.env[`INPUT_${name.toUpperCase().replace(/ /g, "_")}`]?.trim();
@@ -1138,6 +1139,7 @@ async function findPullForRun(github: GitHub, run: WorkflowRun): Promise<PullReq
 }
 
 async function main(): Promise<void> {
+	console.log(`code-review ${VERSION}`);
 	const eventName = process.env.GITHUB_EVENT_NAME ?? "";
 	const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8")) as Partial<CommentEvent> & {
 		pull_request?: { number: number };
