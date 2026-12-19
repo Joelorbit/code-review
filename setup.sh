@@ -163,7 +163,7 @@ fetch() {
 }
 
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-ok() { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*" >&2; }
 die() {
 	printf '\033[31merror:\033[0m %s\n' "$*" >&2

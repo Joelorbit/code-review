@@ -1183,7 +1183,9 @@ async function main(): Promise<void> {
 			return;
 		}
 		const gate = await checkRunGate(github, config.checkName, run.head_sha);
-		await guarded(gate, () => review(pr.number, config, github, { attempt: run.run_attempt ?? 1, gate }));
+		// A re-run of either workflow (/review re-runs the request) reviews again.
+		const attempt = Math.max(run.run_attempt ?? 1, runAttempt());
+		await guarded(gate, () => review(pr.number, config, github, { attempt, gate }));
 		return;
 	}
 
@@ -1192,8 +1194,12 @@ async function main(): Promise<void> {
 		fail("This action runs on pull_request, workflow_run, issue_comment, and pull_request_review_comment events.");
 	}
 	const gate = jobGate();
-	const attempt = Number(process.env.GITHUB_RUN_ATTEMPT ?? "1") || 1;
-	await guarded(gate, () => review(number, config, github, { attempt, gate }));
+	await guarded(gate, () => review(number, config, github, { attempt: runAttempt(), gate }));
+}
+
+/** Which attempt of this workflow run this is: 2 or more after "Re-run jobs" or /review. */
+function runAttempt(): number {
+	return Number(process.env.GITHUB_RUN_ATTEMPT ?? "1") || 1;
 }
 
 main().catch((error: unknown) => {

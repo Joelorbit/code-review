@@ -14,6 +14,7 @@ import {
 	setPaused,
 	stepSummary,
 	type Tracked,
+	textReport,
 	walkthroughBody,
 	walkthroughNotice,
 } from "../src/report.js";
@@ -294,6 +295,8 @@ describe("icons", () => {
 			helpBody("ai-review"),
 			stepSummary(r, "REQUEST_CHANGES", "abcdef1", "m", { number: 1, url: "https://github.com/o/r/pull/1" }),
 			...placed.inline.map((c) => c.body),
+			textReport(r, "REQUEST_CHANGES", "m"),
+			textReport(result([]), "APPROVE", "m"),
 		];
 		for (const text of texts) expect(text).not.toMatch(EMOJI);
 	});

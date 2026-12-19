@@ -64411,8 +64411,8 @@ function textReport(result, decision, model, paint = PLAIN) {
   const effort = Math.min(5, Math.max(1, Math.round(result.effort)));
   out.push(
     paint.dim(`Review effort ${effort}/5 (${EFFORT_LABEL[effort]}), about ${Math.max(1, result.effort_minutes)} min.`),
-    decision === "APPROVE" ? paint.green(paint.bold("\u2714 Looks good: no blocking problems.")) : paint.red(
-      paint.bold(`\u2716 Changes needed: ${result.findings.filter((f) => f.severity === "blocker").length} blocker(s).`)
+    decision === "APPROVE" ? paint.green(paint.bold("\u2713 Looks good: no blocking problems.")) : paint.red(
+      paint.bold(`\u2717 Changes needed: ${result.findings.filter((f) => f.severity === "blocker").length} blocker(s).`)
     ),
     paint.dim(`Reviewed by ${model}.`)
   );

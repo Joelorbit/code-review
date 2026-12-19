@@ -1,0 +1,61 @@
+name: Bug report
+description: The reviewer did something wrong, or did not run.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Never paste an API key, even a revoked one. Keys belong in repository secrets.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What the reviewer did, and what you expected instead. Link the pull request if it is public.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - GitHub Action
+        - Command line
+        - Fork mode
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - gemini
+        - groq
+        - openrouter
+        - openai
+        - anthropic
+        - deepseek
+        - mistral
+        - xai
+        - cerebras
+        - ollama
+        - openai-compatible
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The ref in your workflow, such as v2 or v2.2.0, or the output of code-review --version.
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow
+      description: The step that uses the action.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: The relevant part of the Actions log or terminal output.
+      render: shell

@@ -43,7 +43,7 @@ import {
   verdict,
   walkthroughBody,
   walkthroughNotice
-} from "./chunks/chunk-OPT4FFMW.mjs";
+} from "./chunks/chunk-J4NCVF3I.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -1441,7 +1441,8 @@ async function main() {
       return;
     }
     const gate2 = await checkRunGate(github, config.checkName, run.head_sha);
-    await guarded(gate2, () => review(pr.number, config, github, { attempt: run.run_attempt ?? 1, gate: gate2 }));
+    const attempt = Math.max(run.run_attempt ?? 1, runAttempt());
+    await guarded(gate2, () => review(pr.number, config, github, { attempt, gate: gate2 }));
     return;
   }
   const number = event.pull_request?.number;
@@ -1449,8 +1450,10 @@ async function main() {
     fail("This action runs on pull_request, workflow_run, issue_comment, and pull_request_review_comment events.");
   }
   const gate = jobGate();
-  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT ?? "1") || 1;
-  await guarded(gate, () => review(number, config, github, { attempt, gate }));
+  await guarded(gate, () => review(number, config, github, { attempt: runAttempt(), gate }));
+}
+function runAttempt() {
+  return Number(process.env.GITHUB_RUN_ATTEMPT ?? "1") || 1;
 }
 main().catch((error) => {
   fail(errorText(error));

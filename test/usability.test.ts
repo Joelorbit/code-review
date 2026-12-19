@@ -152,13 +152,13 @@ describe("textReport", () => {
 		expect(text.indexOf("[blocker]")).toBeLessThan(text.indexOf("[suggestion]"));
 		expect(text).toContain("src/cache.ts:3-4");
 		expect(text).toContain("+ map.set(key, value);");
-		expect(text).toContain("✖ Changes needed: 1 blocker(s).");
+		expect(text).toContain("✗ Changes needed: 1 blocker(s).");
 		expect(text).toContain("Reviewed by test-model.");
 		expect(text).not.toContain("\u001b[");
 	});
 
 	it("approves a clean change", () => {
-		expect(textReport({ ...result, findings: [] }, "APPROVE", "m")).toContain("✔ Looks good");
+		expect(textReport({ ...result, findings: [] }, "APPROVE", "m")).toContain("✓ Looks good");
 	});
 });
 

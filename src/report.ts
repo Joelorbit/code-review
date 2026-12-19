@@ -603,9 +603,9 @@ export function textReport(result: ReviewResult, decision: Verdict, model: strin
 	out.push(
 		paint.dim(`Review effort ${effort}/5 (${EFFORT_LABEL[effort]}), about ${Math.max(1, result.effort_minutes)} min.`),
 		decision === "APPROVE"
-			? paint.green(paint.bold("✔ Looks good: no blocking problems."))
+			? paint.green(paint.bold("✓ Looks good: no blocking problems."))
 			: paint.red(
-					paint.bold(`✖ Changes needed: ${result.findings.filter((f) => f.severity === "blocker").length} blocker(s).`),
+					paint.bold(`✗ Changes needed: ${result.findings.filter((f) => f.severity === "blocker").length} blocker(s).`),
 				),
 		paint.dim(`Reviewed by ${model}.`),
 	);
