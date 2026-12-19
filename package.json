@@ -2,7 +2,30 @@
 	"name": "code-review",
 	"version": "2.2.1",
 	"private": true,
-	"description": "AI pull request reviewer for GitHub and the terminal, with Gemini, Groq, or Claude: walkthroughs, line comments with one-click fixes, a binding verdict, and /ask, /review, /help.",
+	"description": "Free AI code reviewer for GitHub pull requests and your terminal: line comments, one-click fixes, approve or block. Works with Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek, Mistral, xAI, and Cerebras.",
+	"keywords": [
+		"code-review",
+		"ai-code-review",
+		"github-action",
+		"github-actions",
+		"pull-request",
+		"llm",
+		"gemini",
+		"groq",
+		"openai",
+		"claude",
+		"openrouter",
+		"deepseek",
+		"cli"
+	],
+	"homepage": "https://github.com/Joelorbit/code-review#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Joelorbit/code-review.git"
+	},
+	"bugs": {
+		"url": "https://github.com/Joelorbit/code-review/issues"
+	},
 	"license": "MIT",
 	"type": "module",
 	"bin": {

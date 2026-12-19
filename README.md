@@ -12,6 +12,11 @@
 
 A free, open-source AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer: it comments on the exact lines with problems, offers one-click fixes, remembers what it said on earlier pushes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with the AI you choose: Gemini, Groq, or OpenRouter for free, OpenAI, Claude, DeepSeek, Mistral, xAI, or Cerebras with a paid key, or an OpenAI-compatible server you run yourself.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.png">
+  <img src=".github/assets/demo-light.png" width="800" alt="Example line comment from code-review on src/routes/users.ts, line 18: a security blocker for SQL injection through the id parameter, with a suggested change and a Commit suggestion button.">
+</picture>
+
 There is no server of ours in between: your code goes from GitHub Actions straight to the provider you pick, with your key.
 
 ```
@@ -314,7 +319,7 @@ For a version that never changes, pin an exact release such as `@v2.2.1`, or a c
 
 ## Contributing
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Questions and ideas go to [Discussions](https://github.com/Joelorbit/code-review/discussions). Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). If code-review saves you time, a star helps other developers find it.
 
 ```bash
 npm ci
