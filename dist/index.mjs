@@ -46,7 +46,7 @@ import {
   verdict,
   walkthroughBody,
   walkthroughNotice
-} from "./chunks/chunk-EYI5NUYP.mjs";
+} from "./chunks/chunk-3I7WPYLL.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -187,7 +187,6 @@ var GitHub = class {
     const response = await this.send(path, init);
     return response.status === 204 ? void 0 : await response.json();
   }
-  /** Every page of a list endpoint, up to maxPages pages of 100. */
   async paginate(path, maxPages = 30) {
     const items = [];
     const separator = path.includes("?") ? "&" : "?";
@@ -205,7 +204,6 @@ var GitHub = class {
   changedFiles(number) {
     return this.paginate(`/repos/${this.repo}/pulls/${number}/files`);
   }
-  /** File text at a commit, or null when it does not exist there. */
   async fileAt(path, ref, repo = this.repo) {
     try {
       const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -218,14 +216,12 @@ var GitHub = class {
       throw error;
     }
   }
-  /** Every file path at a commit. */
   async tree(sha, repo = this.repo) {
     const result = await this.request(
       `/repos/${repo}/git/trees/${sha}?recursive=1`
     );
     return result.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
   }
-  /** An issue, or null when it does not exist or cannot be read. */
   async issue(number) {
     try {
       return await this.request(`/repos/${this.repo}/issues/${number}`);
@@ -258,14 +254,12 @@ var GitHub = class {
       body: JSON.stringify({ body: fitBody(body) })
     });
   }
-  /** Pull request workflow runs for a commit, newest first. */
   async workflowRuns(headSha) {
     const result = await this.request(
       `/repos/${this.repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=50`
     );
     return result.workflow_runs;
   }
-  /** Jobs of a workflow run's latest attempt. */
   async runJobs(runId) {
     const result = await this.request(
       `/repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`
@@ -275,7 +269,6 @@ var GitHub = class {
   async rerunWorkflow(runId) {
     await this.request(`/repos/${this.repo}/actions/runs/${runId}/rerun`, { method: "POST" });
   }
-  /** Add an emoji reaction to a comment, as a quick "seen". */
   async react(commentId, inline, content) {
     const kind = inline ? "pulls" : "issues";
     await this.request(`/repos/${this.repo}/${kind}/comments/${commentId}/reactions`, {
@@ -299,7 +292,6 @@ var GitHub = class {
     }
     return json.data;
   }
-  /** Every line comment thread of a pull request, up to 1,000. */
   async reviewThreads(number) {
     const [owner, name] = this.repo.split("/");
     const threads = [];
@@ -360,7 +352,6 @@ var GitHub = class {
       if (!(error instanceof GitHubError) || error.status !== 422) throw error;
     }
   }
-  /** Open issues with a label, newest first. */
   issuesWithLabel(label) {
     return this.paginate(`/repos/${this.repo}/issues?labels=${encodeURIComponent(label)}&state=open`, 3);
   }
@@ -376,7 +367,6 @@ var GitHub = class {
       body: JSON.stringify({ body: fitBody(body) })
     });
   }
-  /** Start a check run on a commit; returns its id. */
   async createCheckRun(name, headSha, output) {
     const run = await this.request(`/repos/${this.repo}/check-runs`, {
       method: "POST",
@@ -395,17 +385,13 @@ var GitHub = class {
       })
     });
   }
-  /** Open pull requests whose head is owner:branch. */
   pullsByHead(owner, branch) {
     return this.paginate(`/repos/${this.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`, 2);
   }
   openPulls() {
     return this.paginate(`/repos/${this.repo}/pulls?state=open`, 5);
   }
-  /**
-   * Commit files on top of a commit and point a branch at the result. A
-   * branch that already exists is moved; it only ever holds generated files.
-   */
+  /** Commit files on top of a commit and move the branch there; it only ever holds generated files. */
   async commitFiles(branch, parent, message, files) {
     const base = await this.request(`/repos/${this.repo}/git/commits/${parent}`);
     const tree = await this.request(`/repos/${this.repo}/git/trees`, {

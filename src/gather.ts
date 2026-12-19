@@ -1,16 +1,9 @@
-/**
- * Collects what the reviewer reads besides the diff: the full text of changed
- * files, the files they import, the repository file list, and the rule files.
- * The same logic serves the GitHub action and the local command line.
- */
 import { aliasesFromTsconfig, importedFiles, listableTree } from "./context.js";
 import { commentableLines, isSkippedFile, numberPatch } from "./diff.js";
 import type { SourceFile } from "./review.js";
 
 export interface Source {
-	/** File text in the reviewed version, or null when it does not exist. */
 	read(path: string): Promise<string | null>;
-	/** Every file path in the reviewed version. */
 	tree(): Promise<string[]>;
 	/** A rule file, read from the trusted version (the base branch on GitHub). */
 	readGuideline(path: string): Promise<string | null>;
@@ -24,7 +17,6 @@ export interface Changed {
 	patch?: string;
 }
 
-/** Changed files worth reviewing: no lock files, build output, binaries, or ignored paths. */
 export function reviewable<T extends Changed>(files: T[], ignored: (path: string) => boolean): T[] {
 	return files.filter((f) => !isSkippedFile(f.filename) && !ignored(f.filename));
 }
@@ -73,7 +65,6 @@ export async function gatherContext(
 	}
 	const treeSet = new Set(paths);
 
-	// Full text of changed files gives the reviewer context outside the hunks.
 	let budget = options.maxContextChars;
 	const full: SourceFile[] = [];
 	for (const f of files) {
@@ -84,7 +75,6 @@ export async function gatherContext(
 		full.push({ path: f.filename, content });
 	}
 
-	// Files the changed code imports, so calls into them can be checked.
 	const related: SourceFile[] = [];
 	if (treeSet.size > 0) {
 		const aliases = treeSet.has("tsconfig.json") ? aliasesFromTsconfig(await source.read("tsconfig.json")) : {};

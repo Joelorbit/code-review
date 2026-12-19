@@ -1,5 +1,3 @@
-/** Minimal GitHub REST client for the calls this action needs. */
-
 const API = process.env.GITHUB_API_URL ?? "https://api.github.com";
 /** GitHub Enterprise Server serves GraphQL at /api/graphql, next to /api/v3. */
 const GRAPHQL = process.env.GITHUB_GRAPHQL_URL ?? `${API.replace(/\/v3\/?$/, "").replace(/\/+$/, "")}/graphql`;
@@ -66,12 +64,9 @@ export interface WorkflowRun {
 	html_url: string;
 }
 
-/** A line comment thread on a pull request, from the GraphQL API. */
 export interface ReviewThread {
-	/** GraphQL node id, used to resolve the thread. */
 	id: string;
 	isResolved: boolean;
-	/** The lines it was left on changed in a later commit. */
 	isOutdated: boolean;
 	path: string;
 	line: number | null;
@@ -125,7 +120,6 @@ export class GitHub {
 		return (response.status === 204 ? undefined : await response.json()) as T;
 	}
 
-	/** Every page of a list endpoint, up to maxPages pages of 100. */
 	private async paginate<T>(path: string, maxPages = 30): Promise<T[]> {
 		const items: T[] = [];
 		const separator = path.includes("?") ? "&" : "?";
@@ -146,7 +140,6 @@ export class GitHub {
 		return this.paginate(`/repos/${this.repo}/pulls/${number}/files`);
 	}
 
-	/** File text at a commit, or null when it does not exist there. */
 	async fileAt(path: string, ref: string, repo = this.repo): Promise<string | null> {
 		try {
 			const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -160,7 +153,6 @@ export class GitHub {
 		}
 	}
 
-	/** Every file path at a commit. */
 	async tree(sha: string, repo = this.repo): Promise<string[]> {
 		const result = await this.request<{ tree: { path: string; type: string }[] }>(
 			`/repos/${repo}/git/trees/${sha}?recursive=1`,
@@ -168,7 +160,6 @@ export class GitHub {
 		return result.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
 	}
 
-	/** An issue, or null when it does not exist or cannot be read. */
 	async issue(number: number): Promise<Issue | null> {
 		try {
 			return await this.request<Issue>(`/repos/${this.repo}/issues/${number}`);
@@ -207,7 +198,6 @@ export class GitHub {
 		});
 	}
 
-	/** Pull request workflow runs for a commit, newest first. */
 	async workflowRuns(headSha: string): Promise<WorkflowRun[]> {
 		const result = await this.request<{ workflow_runs: WorkflowRun[] }>(
 			`/repos/${this.repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=50`,
@@ -215,7 +205,6 @@ export class GitHub {
 		return result.workflow_runs;
 	}
 
-	/** Jobs of a workflow run's latest attempt. */
 	async runJobs(runId: number): Promise<{ name: string }[]> {
 		const result = await this.request<{ jobs: { name: string }[] }>(
 			`/repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`,
@@ -227,7 +216,6 @@ export class GitHub {
 		await this.request(`/repos/${this.repo}/actions/runs/${runId}/rerun`, { method: "POST" });
 	}
 
-	/** Add an emoji reaction to a comment, as a quick "seen". */
 	async react(commentId: number, inline: boolean, content: "eyes" | "rocket" | "+1"): Promise<void> {
 		const kind = inline ? "pulls" : "issues";
 		await this.request(`/repos/${this.repo}/${kind}/comments/${commentId}/reactions`, {
@@ -253,7 +241,6 @@ export class GitHub {
 		return json.data as T;
 	}
 
-	/** Every line comment thread of a pull request, up to 1,000. */
 	async reviewThreads(number: number): Promise<ReviewThread[]> {
 		const [owner, name] = this.repo.split("/");
 		const threads: ReviewThread[] = [];
@@ -335,7 +322,6 @@ export class GitHub {
 		}
 	}
 
-	/** Open issues with a label, newest first. */
 	issuesWithLabel(label: string): Promise<Issue[]> {
 		return this.paginate(`/repos/${this.repo}/issues?labels=${encodeURIComponent(label)}&state=open`, 3);
 	}
@@ -354,7 +340,6 @@ export class GitHub {
 		});
 	}
 
-	/** Start a check run on a commit; returns its id. */
 	async createCheckRun(name: string, headSha: string, output: CheckOutput): Promise<number> {
 		const run = await this.request<{ id: number }>(`/repos/${this.repo}/check-runs`, {
 			method: "POST",
@@ -380,7 +365,6 @@ export class GitHub {
 		});
 	}
 
-	/** Open pull requests whose head is owner:branch. */
 	pullsByHead(owner: string, branch: string): Promise<PullRequest[]> {
 		return this.paginate(`/repos/${this.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`, 2);
 	}
@@ -389,10 +373,7 @@ export class GitHub {
 		return this.paginate(`/repos/${this.repo}/pulls?state=open`, 5);
 	}
 
-	/**
-	 * Commit files on top of a commit and point a branch at the result. A
-	 * branch that already exists is moved; it only ever holds generated files.
-	 */
+	/** Commit files on top of a commit and move the branch there; it only ever holds generated files. */
 	async commitFiles(
 		branch: string,
 		parent: string,

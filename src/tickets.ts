@@ -1,12 +1,6 @@
-/**
- * Issues from Jira and Linear, linked by keys such as ENG-123 in the pull
- * request title, description, or branch name. Both are optional; a key that
- * does not exist is skipped without a fuss.
- */
 import type { LinkedIssue } from "./review.js";
 
 export interface TicketConfig {
-	/** Jira site, such as https://acme.atlassian.net. */
 	jiraUrl: string;
 	/** Jira Cloud account email; leave empty to send a Data Center personal access token as a bearer token. */
 	jiraEmail: string;

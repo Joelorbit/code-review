@@ -104,7 +104,6 @@ export interface LinkedIssue {
 	ref: string;
 	title: string;
 	body: string;
-	/** The pull request says it closes or fixes this issue. */
 	closes: boolean;
 	url?: string;
 }
@@ -114,11 +113,9 @@ export interface SourceFile {
 	content: string;
 }
 
-/** Where a part of a large diff sits, when the diff is reviewed in parts. */
 export interface DiffPart {
 	index: number;
 	total: number;
-	/** Files reviewed in the other parts. */
 	others: string[];
 }
 
@@ -132,7 +129,6 @@ export interface ReviewInput {
 	tree: string[];
 	issues: LinkedIssue[];
 	guidelines: SourceFile[];
-	/** Decisions the team taught the reviewer with /learn. */
 	learnings: string[];
 	previous: PreviousFinding[];
 	part?: DiffPart;
@@ -254,9 +250,7 @@ export interface ChatInput {
 	guidelines: SourceFile[];
 	learnings?: string[];
 	previous: PreviousFinding[];
-	/** The inline thread or recent conversation the question belongs to. */
 	thread: string;
-	/** File and line the question is attached to, for inline threads. */
 	location?: string;
 }
 
@@ -273,11 +267,9 @@ export function buildChatPrompt(input: ChatInput): string {
 }
 
 /**
- * A smaller review prompt for a provider that refused the full one, or null
- * when nothing more can go. Level 1 drops the file list and imported files;
- * level 2 also drops the full text of changed files and shortens rules and
- * issues. The diff itself is never cut here: when even this is too large, the
- * diff is reviewed in parts instead, so every line is still reviewed.
+ * A smaller review prompt, or null when nothing more can go. Level 1 drops the file list and
+ * imported files; level 2 also drops changed files' full text and shortens rules and issues.
+ * The diff is never cut: when it is still too large, it is reviewed in parts.
  */
 export function compactReviewInput(input: ReviewInput, level: number): ReviewInput | null {
 	if (level === 1) {
@@ -299,10 +291,7 @@ export function compactReviewInput(input: ReviewInput, level: number): ReviewInp
 	return null;
 }
 
-/**
- * A smaller question prompt. The diff shrinks to the share that fits when the
- * provider says (with a margin), or by half; answers may rest on part of the diff.
- */
+/** A smaller question prompt: the diff shrinks to the share that fits (with a margin), or by half. */
 export function compactChatInput(input: ChatInput, level: number, fit?: number): ChatInput | null {
 	if (level > 4 || input.diff.length <= 2000) return null;
 	const share = fit !== undefined ? Math.min(0.5, fit * 0.8) : 0.5;
@@ -315,11 +304,8 @@ export function compactChatInput(input: ChatInput, level: number, fit?: number):
 	};
 }
 
-// ---------------------------------------------------------------- large diffs
-
 const FILE_START = /^diff --git /m;
 
-/** Hunks of one file's numbered diff, each carrying the file header so it stands alone. */
 /** Runs of whole lines of at most about budget characters, each under the header when there is one. */
 function splitLines(text: string, budget: number, header = ""): string[] {
 	const pieces: string[] = [];
@@ -351,10 +337,7 @@ function splitFile(section: string, budget: number): string[] {
 	);
 }
 
-/**
- * Cut a diff into parts of at most about budget characters: whole files where
- * they fit, else hunks, else runs of lines. Nothing is dropped.
- */
+/** Cut a diff into parts of about budget characters: whole files, else hunks, else runs of lines. Nothing is dropped. */
 export function splitDiff(diff: string, budget: number): string[] {
 	const pieces = diff.split(FILE_START).flatMap((text, i) => {
 		const body = text.replace(/\n+$/, "");
@@ -377,7 +360,6 @@ export function splitDiff(diff: string, budget: number): string[] {
 	return parts;
 }
 
-/** File paths named in a diff's headers. */
 export function diffFiles(diff: string): string[] {
 	const paths = [...diff.matchAll(/^diff --git a\/(.+?) b\/(.+?)(?: \(|$)/gm)].map((m) => m[2] ?? m[1] ?? "");
 	return [...new Set(paths.filter(Boolean))];
@@ -385,11 +367,7 @@ export function diffFiles(diff: string): string[] {
 
 const STATUS_RANK: Record<LinkedRequirement["status"], number> = { unclear: 0, not_met: 1, met: 2 };
 
-/**
- * One review from the reviews of a diff's parts. Findings and changes are
- * joined; a requirement counts as met when any part shows it met; a previous
- * finding is fixed only when no part still reports it.
- */
+/** One review from the parts' reviews: a requirement is met if any part shows it; a finding is fixed only if no part reports it. */
 export function mergeReviews(results: ReviewResult[]): ReviewResult {
 	const findings: Finding[] = [];
 	const seen = new Set<string>();

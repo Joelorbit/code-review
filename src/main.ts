@@ -83,7 +83,6 @@ import {
 import { type LinkedIssue, type PreviousFinding, type ReviewResult, type SourceFile, verdict } from "./review.js";
 import { fetchTickets, type TicketConfig } from "./tickets.js";
 
-/** Read an action input the way GitHub passes it: INPUT_<NAME>. */
 function input(name: string, fallback = ""): string {
 	const value = process.env[`INPUT_${name.toUpperCase().replace(/ /g, "_")}`]?.trim();
 	return value ? value : fallback;
@@ -94,7 +93,6 @@ function setOutput(name: string, value: string): void {
 	if (file) appendFileSync(file, `${name}=${value}\n`);
 }
 
-/** Markdown for the job's summary page on the Actions tab. */
 function appendSummary(markdown: string): void {
 	const file = process.env.GITHUB_STEP_SUMMARY;
 	if (!file) return;
@@ -139,7 +137,6 @@ interface Config {
 	tickets: TicketConfig;
 }
 
-/** A positive whole number from an input, or the fallback when the input is empty. */
 function count(name: string, fallback: number): number {
 	const raw = input(name);
 	if (!raw) return fallback;
@@ -183,7 +180,6 @@ function readConfig(): Config {
 	};
 }
 
-/** Stop with a clear message when the provider needs a key and none was passed. */
 function requireKey(config: Config): void {
 	const info = PROVIDER_INFO[config.options.provider];
 	if (config.options.apiKey || !info.keyRequired) return;
@@ -220,12 +216,9 @@ function masked(files: SourceFile[]): SourceFile[] {
 	return files.map((f) => ({ ...f, content: maskSecrets(f.content) }));
 }
 
-// ---------------------------------------------------------------- outcome
-
 interface Outcome {
 	conclusion: "success" | "failure" | "neutral";
 	title: string;
-	/** Markdown; shown on the check run in fork mode. */
 	summary: string;
 	decision?: Verdict;
 }
@@ -306,8 +299,6 @@ async function guarded(gate: Gate, work: () => Promise<void>): Promise<void> {
 	}
 }
 
-// ---------------------------------------------------------------- threads
-
 function botAuthor(botLogin: string): string {
 	// GraphQL names apps without the "[bot]" suffix that REST adds.
 	return botLogin.replace(/\[bot\]$/, "");
@@ -337,10 +328,7 @@ async function safeThreads(github: GitHub, number: number): Promise<ReviewThread
 	}
 }
 
-/**
- * What the last review found, for the model to check again: the saved state,
- * plus open threads the state had no room for, with what people replied.
- */
+/** The last review's findings: its saved state, plus open threads the state had no room for, with replies. */
 function previousFindings(
 	state: ReviewState | null,
 	mine: Map<string, ReviewThread[]>,
@@ -399,8 +387,6 @@ async function closeThread(github: GitHub, number: number, thread: ReviewThread,
 	}
 }
 
-// ---------------------------------------------------------------- learnings
-
 async function findLearningsIssue(github: GitHub, botLogin: string): Promise<Issue | null> {
 	const issues = await github.issuesWithLabel(LEARNINGS_LABEL);
 	const mine = issues.filter(
@@ -418,8 +404,6 @@ async function readLearnings(github: GitHub, botLogin: string): Promise<string[]
 		return [];
 	}
 }
-
-// ---------------------------------------------------------------- review
 
 interface RunInfo {
 	/** 1 for the first run of a commit; more when re-run by /review or from the Checks tab. */
@@ -683,8 +667,6 @@ async function postComments(
 	}
 }
 
-// ---------------------------------------------------------------- chat
-
 interface CommentEvent {
 	issue?: { number: number; pull_request?: unknown };
 	pull_request?: { number: number };
@@ -726,7 +708,6 @@ async function chat(event: CommentEvent, inline: boolean, config: Config, github
 			throw error;
 		}
 	};
-	// A reaction shows the command was seen while the answer is written.
 	await github.react(comment.id, inline, "eyes").catch(() => undefined);
 
 	try {
@@ -1095,11 +1076,7 @@ async function writeDocstrings(github: GitHub, number: number, config: Config): 
 	return "";
 }
 
-/**
- * Start the review again by re-running the workflow run that holds the review
- * job, so the required check itself gets the new verdict. A review run inside
- * the comment workflow would leave the required check untouched.
- */
+/** Re-run the workflow run holding the review job, so the required check itself gets the new verdict. */
 async function rerunReview(
 	github: GitHub,
 	number: number,
@@ -1136,8 +1113,6 @@ async function rerunReview(
 	};
 }
 
-// ---------------------------------------------------------------- fork mode
-
 interface WorkflowRun {
 	event: string;
 	conclusion: string | null;
@@ -1161,8 +1136,6 @@ async function findPullForRun(github: GitHub, run: WorkflowRun): Promise<PullReq
 	}
 	return (await github.openPulls()).find((p) => p.head.sha === run.head_sha) ?? null;
 }
-
-// ---------------------------------------------------------------- entry
 
 async function main(): Promise<void> {
 	const eventName = process.env.GITHUB_EVENT_NAME ?? "";
@@ -1212,7 +1185,6 @@ async function main(): Promise<void> {
 	await guarded(gate, () => review(number, config, github, { attempt: runAttempt(), gate }));
 }
 
-/** Which attempt of this workflow run this is: 2 or more after "Re-run jobs" or /review. */
 function runAttempt(): number {
 	return Number(process.env.GITHUB_RUN_ATTEMPT ?? "1") || 1;
 }

@@ -8,7 +8,6 @@
 
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
-/** Right-side (new file) line numbers that GitHub can attach a comment to. */
 export function commentableLines(patch: string): Set<number> {
 	const lines = new Set<number>();
 	let right = 0;
@@ -27,10 +26,6 @@ export function commentableLines(patch: string): Set<number> {
 	return lines;
 }
 
-/**
- * Render a patch with the new-file line number in front of every line that
- * exists on the right side, so the model can cite exact lines.
- */
 export function numberPatch(patch: string): string {
 	const out: string[] = [];
 	let right = 0;
@@ -55,7 +50,6 @@ export function numberPatch(patch: string): string {
 	return out.join("\n");
 }
 
-/** Files that carry no reviewable logic and only waste the review budget. */
 const SKIPPED = [
 	/(^|\/)package-lock\.json$/,
 	/(^|\/)pnpm-lock\.yaml$/,
@@ -93,7 +87,7 @@ export function globToRegExp(glob: string): RegExp {
 	return new RegExp(`^${anywhere ? "(?:.*/)?" : ""}${out}$`);
 }
 
-/** Whether a path matches any of the comma- or newline-separated globs. */
+/** Globs are separated by commas or new lines. */
 export function ignoredBy(globs: string): (path: string) => boolean {
 	const patterns = globs
 		.split(/[,\n]/)
@@ -112,7 +106,6 @@ export interface FilePatch {
 	patch?: string;
 }
 
-/** Split the output of `git diff` into one entry per file, in GitHub's shape. */
 export function splitGitDiff(diff: string): FilePatch[] {
 	const files: FilePatch[] = [];
 	let current: (FilePatch & { lines: string[] }) | null = null;
@@ -131,7 +124,6 @@ export function splitGitDiff(diff: string): FilePatch[] {
 		}
 		if (!current) continue;
 		if (current.lines.length === 0) {
-			// Extended header lines before the first hunk.
 			if (raw.startsWith("new file mode")) current.status = "added";
 			else if (raw.startsWith("deleted file mode")) current.status = "removed";
 			else if (raw.startsWith("rename to ")) {

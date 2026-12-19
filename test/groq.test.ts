@@ -4,9 +4,9 @@ import {
 	generateAnswer,
 	generateReview,
 	groqCandidates,
-	groqSchema,
 	groqTokenLimit,
 	type ProviderOptions,
+	plainSchema,
 	ReviewError,
 	resetGroqLimits,
 } from "../src/providers.js";
@@ -81,7 +81,7 @@ describe("Groq helpers", () => {
 
 	it("strips what strict mode refuses", () => {
 		const schema = { $schema: "x", type: "object", properties: { n: { type: "integer", minimum: 0, maximum: 9 } } };
-		expect(groqSchema(schema)).toEqual({ type: "object", properties: { n: { type: "integer" } } });
+		expect(plainSchema(schema)).toEqual({ type: "object", properties: { n: { type: "integer" } } });
 	});
 
 	it("reads the token limit from the size error", () => {

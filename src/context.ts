@@ -1,9 +1,3 @@
-/**
- * Pure helpers that decide which extra context the reviewer gets: issues the
- * pull request links to, and repository files the changed files import.
- */
-
-/** The question after a leading "/ask", or null when the comment is not one. */
 export function askedQuestion(body: string): string | null {
 	const match = /^\s*\/ask\b([\s\S]*)$/i.exec(body);
 	return match ? (match[1] ?? "").trim() : null;
@@ -15,7 +9,6 @@ const SIMPLE = ["review", "help", "pause", "resume", "resolve", "tests", "docstr
 export type Command =
 	{ name: "ask"; question: string } | { name: "learn"; rule: string } | { name: (typeof SIMPLE)[number] };
 
-/** The command a pull request comment starts with, such as /ask or /pause, or null. */
 export function parseCommand(body: string): Command | null {
 	const question = askedQuestion(body);
 	if (question !== null) return { name: "ask", question };
@@ -30,10 +23,7 @@ export function parseCommand(body: string): Command | null {
 
 const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+$/i;
 
-/**
- * Issue numbers referenced as "#12" or as a full issue URL of this repository,
- * in order of appearance, with whether a closing keyword ("Closes #12") came first.
- */
+/** Issues referenced as "#12" or by URL, in order, with whether a closing keyword ("Closes #12") came first. */
 export function linkedIssues(text: string, repo: string, self: number): { number: number; closes: boolean }[] {
 	const found = new Map<number, boolean>();
 	const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -73,11 +63,7 @@ const NOT_TICKETS = new Set([
 	"X",
 ]);
 
-/**
- * Jira or Linear issue keys such as ENG-123: from the branch name first (any
- * letter case, as Linear writes branches), then upper-case keys in the text,
- * with whether a closing keyword came first.
- */
+/** Jira or Linear keys such as ENG-123: from the branch name first (any case), then upper-case keys in the text. */
 export function ticketKeys(text: string, branch = ""): { key: string; closes: boolean }[] {
 	const found = new Map<string, boolean>();
 	const add = (project: string, number: string, closes: boolean) => {
@@ -176,7 +162,6 @@ export function aliasesFromTsconfig(text: string | null): Record<string, string>
 	}
 }
 
-/** Repository files that a source file imports, resolved against the file list. */
 export function importedFiles(
 	path: string,
 	source: string,

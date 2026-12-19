@@ -63231,7 +63231,6 @@ var PROVIDER_INFO = {
     contextChars: 6e4
   }
 };
-var API_KEY_ENV = Object.fromEntries(PROVIDERS.map((p) => [p, PROVIDER_INFO[p].keyEnv]));
 var DEFAULT_EFFORT = Object.fromEntries(PROVIDERS.map((p) => [p, PROVIDER_INFO[p].effort]));
 var DEFAULT_CONTEXT_CHARS = Object.fromEntries(
   PROVIDERS.map((p) => [p, PROVIDER_INFO[p].contextChars])
