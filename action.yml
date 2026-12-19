@@ -1,18 +1,18 @@
 name: Free AI Code Reviewer
-description: "Reviews pull requests with AI: line comments with one-click fixes, approve or request changes, and /ask chat. Gemini, Groq, OpenAI, Claude, Ollama, and more."
+description: "Reviews pull requests with AI: line comments with one-click fixes, approve or request changes, and /ask chat. Gemini, Groq, OpenAI, Claude, DeepSeek, and more."
 author: Joelorbit
 branding:
   icon: check-circle
   color: green
 inputs:
   provider:
-    description: "AI provider: gemini, groq, openrouter, openai, anthropic, deepseek, mistral, xai, cerebras, ollama, or openai-compatible. Gemini, Groq, and OpenRouter have free tiers."
+    description: "AI provider: gemini, groq, openrouter, openai, anthropic, deepseek, mistral, xai, cerebras, or openai-compatible. Gemini, Groq, and OpenRouter have free tiers."
     default: gemini
   api-key:
-    description: API key for the provider. Store it as a repository secret. Not needed for a local Ollama.
+    description: API key for the provider. Store it as a repository secret. Optional for an openai-compatible server that takes no key.
     default: ""
   base-url:
-    description: OpenAI-style API to call instead of the provider's own, such as https://host/v1. Required for openai-compatible; also for a proxy, an Azure OpenAI resource, or Ollama on another host.
+    description: OpenAI-style API to call instead of the provider's own, such as https://host/v1. Required for openai-compatible; also for a proxy or an Azure OpenAI resource.
     default: ""
   github-token:
     description: Token used to read the pull request and post the review.

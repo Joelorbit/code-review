@@ -77,7 +77,7 @@ main() {
 	mistral) secret=MISTRAL_API_KEY; key_url="https://console.mistral.ai/api-keys" ;;
 	xai) secret=XAI_API_KEY; key_url="https://console.x.ai" ;;
 	cerebras) secret=CEREBRAS_API_KEY; key_url="https://cloud.cerebras.ai" ;;
-	*) die "--provider must be gemini, groq, openrouter, openai, anthropic, deepseek, mistral, xai, or cerebras. For Ollama or another server, see the README." ;;
+	*) die "--provider must be gemini, groq, openrouter, openai, anthropic, deepseek, mistral, xai, or cerebras. For another OpenAI-style server, see the README." ;;
 	esac
 
 	# 1. The API key, stored as a secret. It never touches disk or the command line.

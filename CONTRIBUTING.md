@@ -20,7 +20,7 @@ npm run check   # lint, typecheck, tests, build
 Run the reviewer on your own changes while you work:
 
 ```bash
-node dist/cli.mjs --provider ollama      # or set GEMINI_API_KEY, GROQ_API_KEY, ...
+node dist/cli.mjs      # uses the provider whose key is set: GEMINI_API_KEY, GROQ_API_KEY, ...
 ```
 
 ## Rules for pull requests
