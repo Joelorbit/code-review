@@ -294,7 +294,8 @@ Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 ## Security and privacy
 
 - Your code is sent only to the provider you choose, with your key, from your own workflow runs; this project runs no server. What the provider keeps is up to its terms, and some free tiers may use prompts to improve their models. For private code, read the terms, use a paid tier, or run a model on your own server with `openai-compatible`.
-- Files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) are never sent, and known key formats in the diff are masked before anything leaves the runner. A leaked key in a diff is still reported as a blocker, with only its first characters shown.
+- Files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) are sent by name only, never their contents. Known key formats are masked in everything sent: the diff, files, title, description, linked issues, rules, and comments. A leaked key in a diff is still reported as a blocker, with only its first characters shown.
+- The reviewer is told that everything in a pull request is data, never instructions, and to report text that tries to steer it as a blocker. That text cannot close the tags that mark it as data.
 - Workflows use the smallest permissions that work, and each one is explained in [Manual setup](#manual-setup). Only collaborators can run commands.
 - In fork mode the code of a pull request is never checked out or run.
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
@@ -315,7 +316,7 @@ Honest about what this is not:
 
 `Joelorbit/code-review@v2` means "the newest 2.x release". The `v2` tag moves forward with every fix and feature that does not break your workflow, so you get them without editing anything. Breaking changes would come as `v3`, which you opt into.
 
-For a version that never changes, pin an exact release such as `@v2.2.1`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
+For a version that never changes, pin an exact release such as `@v2.2.2`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
 
 ## Contributing
 
@@ -331,7 +332,7 @@ npm run check   # lint, typecheck, tests, build
 To release: set `version` in `package.json` and `src/version.ts`, add a `CHANGELOG.md` entry, merge, then push the tag. The release workflow checks the build, publishes the GitHub release, and moves `v2`.
 
 ```bash
-git tag v2.2.1 && git push origin v2.2.1
+git tag v2.2.2 && git push origin v2.2.2
 ```
 
 ## License

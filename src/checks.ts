@@ -37,7 +37,6 @@ const SECRET_RULES: SecretRule[] = [
 	},
 ];
 
-/** Values that are examples, not keys. */
 const PLACEHOLDER = /EXAMPLE|XXXX|xxxx|0{8}|12345678|your|dummy|placeholder|redacted|sample/i;
 /** The conventions of detect-secrets and gitleaks for "this one is fine". */
 const ALLOWED = /pragma:\s*allowlist secret|gitleaks:allow/i;
@@ -89,7 +88,6 @@ function maskKeyBlocks(text: string): string {
 	return open === -1 ? masked : masked.slice(0, open) + maskBase64(masked.slice(open), 40);
 }
 
-/** Text with every recognised secret masked, so it is never sent to a provider. */
 export function maskSecrets(text: string): string {
 	if (!text) return text;
 	return maskKeyBlocks(text)
@@ -104,7 +102,6 @@ export function maskSecrets(text: string): string {
 		.join("\n");
 }
 
-/** Added lines of a patch with their new-file line numbers. */
 export function addedLines(patch: string): { line: number; text: string }[] {
 	const out: { line: number; text: string }[] = [];
 	let line = 0;
@@ -130,7 +127,7 @@ const JS_FILE = /\.([cm]?[jt]sx?|vue|svelte)$/;
 const DOC_FILE = /\.(md|mdx|rst|adoc|txt)$/i;
 const FOCUSED = /\b(?:it|test|describe|context|suite)\.only\s*\(|\bf(?:it|describe)\s*\(/;
 
-/** A finding from a built-in check. Its id is stable across pushes, so its line comment is not repeated. */
+/** Its id is stable across pushes, so its line comment is not repeated. */
 export interface CheckFinding extends Finding {
 	id: string;
 }
@@ -244,11 +241,7 @@ export function builtInChecks(files: Changed[]): CheckFinding[] {
 	return out;
 }
 
-/**
- * The model's findings plus the built-in ones, which come first. A model
- * finding on the same line and category as a built-in one is the same
- * problem, so it is dropped.
- */
+/** Built-in findings first. A model finding on the same line and category as one of them is dropped. */
 export function mergeChecks<T extends Finding>(findings: T[], checks: CheckFinding[]): (T | CheckFinding)[] {
 	const taken = new Set(checks.map((c) => `${c.path}:${c.line}:${c.category}`));
 	return [...checks, ...findings.filter((f) => !taken.has(`${f.path}:${f.line}:${f.category}`))];

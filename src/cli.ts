@@ -1,12 +1,3 @@
-/**
- * Review local changes from the command line, before they reach a pull request.
- *
- *   code-review                 committed and uncommitted work since the base branch
- *   code-review --staged        only what is staged, for a pre-commit hook
- *   code-review --base develop  compare against another branch
- *
- * Exit code 1 means blocking problems, so it works as a git hook or CI step.
- */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -29,7 +20,7 @@ import { COLOR, PLAIN, textReport } from "./report.js";
 import { verdict } from "./review.js";
 import { VERSION } from "./version.js";
 
-/** Providers tried when --provider is not given: the first whose key is set. Free ones first. */
+/** Tried in order when --provider is not given; free ones first. */
 const DETECT: Provider[] = [
 	"gemini",
 	"groq",
@@ -98,7 +89,6 @@ function tryGit(args: string[]): string | null {
 /** Most untracked files to include; more usually means a missing .gitignore entry. */
 const MAX_UNTRACKED = 100;
 
-/** A diff that adds each untracked file, so brand-new work is reviewed too. Secrets and junk are left out. */
 function untrackedDiff(ignored: (path: string) => boolean): string {
 	let paths = git(["ls-files", "--others", "--exclude-standard", "-z"])
 		.split("\0")

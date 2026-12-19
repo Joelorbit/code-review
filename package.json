@@ -1,6 +1,6 @@
 {
 	"name": "code-review",
-	"version": "2.2.1",
+	"version": "2.2.2",
 	"private": true,
 	"description": "Free AI code reviewer for GitHub pull requests and your terminal: line comments, one-click fixes, approve or block. Works with Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek, Mistral, xAI, and Cerebras.",
 	"keywords": [

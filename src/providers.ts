@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
+import { maskSecrets } from "./checks.js";
 import {
 	buildChatPrompt,
 	buildMergePrompt,
@@ -38,17 +39,12 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 export interface ProviderInfo {
-	/** Name people know the provider by. */
 	label: string;
-	/** Environment variable, and repository secret, that holds the key. */
 	keyEnv: string;
-	/** Where to create a key. */
 	keyUrl: string;
-	/** False when the provider works without a key, such as a self-hosted server. */
 	keyRequired: boolean;
 	/** What is free, or empty for a paid provider. */
 	free: string;
-	/** The model used when none is set. */
 	defaultModel: string;
 	effort: Effort;
 	/** Characters of full-file context to send by default. */
@@ -159,11 +155,6 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
 	},
 };
 
-/** Environment variable or repository secret that holds each provider's key. */
-export const API_KEY_ENV = Object.fromEntries(PROVIDERS.map((p) => [p, PROVIDER_INFO[p].keyEnv])) as Record<
-	Provider,
-	string
->;
 export const DEFAULT_EFFORT = Object.fromEntries(PROVIDERS.map((p) => [p, PROVIDER_INFO[p].effort])) as Record<
 	Provider,
 	Effort
@@ -181,7 +172,6 @@ export interface ProviderOptions {
 	apiKey: string;
 	model: string;
 	effort: Effort;
-	/** OpenAI-style API to call instead of the provider's own, such as a proxy or an Azure resource. */
 	baseUrl?: string;
 }
 
@@ -206,21 +196,15 @@ export function estimateTokens(text: string): number {
 
 export interface Generation<T> {
 	value: T;
-	/** The model that produced the value, after any automatic choice. */
 	model: string;
 }
 
 const TOO_LARGE_ADVICE =
 	"Split the pull request, skip generated files with the ignore input, or use a provider with a larger limit, such as Gemini's free tier.";
 
-/** Most requests one review may take when the diff has to be reviewed in parts. */
 const MAX_PARTS = 12;
 
-/**
- * Review the change. When the provider refuses the prompt as too large, try
- * again with less surrounding context; when even the diff alone is too large,
- * review it in parts. Every line of the diff is always reviewed.
- */
+/** Review the change. A refused prompt is retried with less context, then reviewed in parts; every diff line is reviewed. */
 export async function generateReview(input: ReviewInput, options: ProviderOptions): Promise<Generation<ReviewResult>> {
 	let current = input;
 	let level = 0;
@@ -258,7 +242,6 @@ export async function generateReview(input: ReviewInput, options: ProviderOption
 	}
 }
 
-/** The diff-only review, cut into parts that each fit the provider's limit, then merged. */
 async function reviewInParts(
 	input: ReviewInput,
 	options: ProviderOptions,
@@ -351,7 +334,6 @@ export async function generateAnswer(input: ChatInput, options: ProviderOptions)
 	}
 }
 
-/** A structured answer for another task, such as writing tests; same providers, same retries. */
 export async function generateStructured<T>(
 	request: { system: string; prompt: string; schema: z.ZodType<T>; maxTokens: number },
 	options: ProviderOptions,
@@ -367,19 +349,16 @@ interface Request<T> {
 	maxTokens: number;
 }
 
+// Every prompt leaves through here, so known key formats are masked in all of it: the title, description, linked
+// issues, guidelines, and learnings as well as the diff and files.
 async function generate<T>(request: Request<T>, options: ProviderOptions): Promise<Generation<T>> {
-	if (options.provider === "gemini") return withGemini(request, options);
-	if (options.provider === "anthropic") return withClaude(request, options);
-	return withCompatible(request, options, PRESETS[options.provider]);
+	const masked = { ...request, prompt: maskSecrets(request.prompt) };
+	if (options.provider === "gemini") return withGemini(masked, options);
+	if (options.provider === "anthropic") return withClaude(masked, options);
+	return withCompatible(masked, options, PRESETS[options.provider]);
 }
 
-// ---------------------------------------------------------------- Gemini
-
-/**
- * Order the usable Gemini Flash models best first: stable "gemini-X-flash"
- * models newest first, then preview Flash variants. Lite and media models are
- * left out. Names may carry the "models/" prefix.
- */
+/** Usable Gemini Flash models, best first: stable ones newest first, then previews. No Lite or media models. */
 export function geminiCandidates(names: string[]): string[] {
 	const bare = names.map((n) => n.replace(/^models\//, ""));
 	const version = (n: string) => Number(/^gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0);
@@ -411,7 +390,6 @@ async function geminiModels(ai: GoogleGenAI, requested: string): Promise<string[
 	return candidates;
 }
 
-/** Busy, rate-limited, or flaky responses that are worth another try. */
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [10_000, 30_000];
 
@@ -486,8 +464,6 @@ async function askGemini<T>(ai: GoogleGenAI, model: string, request: Request<T>)
 	return { ok: true, value: parsed.data };
 }
 
-// ---------------------------------------------------------------- Claude
-
 // Non-streaming requests must be expected to finish within 10 minutes, so
 // max_tokens stays at 16000.
 const CLAUDE_MAX_TOKENS = 16000;
@@ -537,13 +513,9 @@ function checkStop(reason: string | null): void {
 	if (reason === "max_tokens") throw new ReviewError("The answer was cut off at the output limit. Re-run the job.");
 }
 
-// ---------------------------------------------------------------- OpenAI-style APIs
-
 /**
- * How the answer is held to the review schema. "strict" and "schema" send a
- * JSON schema (strictly enforced or not), "object" asks for any JSON object
- * with the schema in the prompt, "prompt" puts the schema in the prompt only.
- * A server that refuses one mode is asked again with the next.
+ * How the answer is held to the schema: "strict" and "schema" send it, "object" asks for any
+ * JSON object, "prompt" only describes it. A server that refuses one mode gets the next.
  */
 type JsonMode = "strict" | "schema" | "object" | "prompt";
 const JSON_FALLBACK: Record<JsonMode, JsonMode | null> = {
@@ -554,9 +526,7 @@ const JSON_FALLBACK: Record<JsonMode, JsonMode | null> = {
 };
 
 interface ModelInfo {
-	/** Request parameters the model accepts, when the provider lists them. */
 	params?: Set<string>;
-	/** Longest answer the model gives, in tokens. */
 	maxOut?: number;
 	context?: number;
 }
@@ -568,7 +538,6 @@ interface Preset {
 	pick(catalog: Catalog | null): string[];
 	json(model: string, info?: ModelInfo): JsonMode;
 	tokens: "max_completion_tokens" | "max_tokens";
-	/** The reasoning_effort to send, or undefined for models that take none. */
 	effort(model: string, effort: Effort, info?: ModelInfo): string | undefined;
 	maxOut: number;
 	/** Read the model list even when the model is set, for what it supports. */
@@ -577,13 +546,9 @@ interface Preset {
 }
 
 const THREE_LEVELS: Record<Effort, string> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
-/** DeepSeek takes low, high, or max. */
 const DEEPSEEK_LEVELS: Record<Effort, string> = { low: "low", medium: "high", high: "high", xhigh: "max", max: "max" };
 
-/**
- * Models matching a pattern whose groups are version numbers, newest first:
- * "gpt-6.2-sol" before "gpt-6-sol".
- */
+/** Ids matching a pattern whose groups are version numbers, newest first: "gpt-6.2-sol" before "gpt-6-sol". */
 export function newestModels(ids: Iterable<string>, pattern: RegExp): string[] {
 	const version = (id: string) => (pattern.exec(id)?.slice(1) ?? []).map((n) => Number(n ?? 0));
 	return [...new Set(ids)]
@@ -602,7 +567,6 @@ export function newestModels(ids: Iterable<string>, pattern: RegExp): string[] {
 /** Production models, best reviewer first. */
 const GROQ_PREFERRED = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"];
 
-/** The preferred Groq models the key can use, best first. */
 export function groqCandidates(available: string[]): string[] {
 	const ids = new Set(available);
 	return GROQ_PREFERRED.filter((id) => ids.has(id));
@@ -610,7 +574,6 @@ export function groqCandidates(available: string[]): string[] {
 
 const OPEN_MODEL_FAMILIES = [/glm/, /deepseek/, /qwen/, /gpt-oss/, /kimi/, /nemotron.*(ultra|super)/, /llama/, /gemma/];
 
-/** Parameter count in billions from a model id such as "qwen3-32b", or null when the id does not say. */
 function billions(id: string): number | null {
 	const match = /(\d+(?:\.\d+)?)b\b/i.exec(id);
 	return match ? Number(match[1]) : null;
@@ -621,12 +584,7 @@ function familyRank(id: string): number {
 	return index === -1 ? OPEN_MODEL_FAMILIES.length : index;
 }
 
-/**
- * OpenRouter's free models good enough to review code, best first: ones that
- * follow a JSON schema, from strong open families, with long context. Small
- * models are left out. The second choice is from another family, so one
- * outage does not take out both.
- */
+/** Free models that follow a JSON schema, from strong families with long context, best first; the second from another family. */
 export function openRouterCandidates(catalog: Catalog): string[] {
 	const usable = [...catalog.entries()].filter(([id, info]) => {
 		const size = billions(id);
@@ -749,7 +707,6 @@ const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 	},
 };
 
-/** A copy of a JSON Schema without the given keywords, at every depth. */
 function withoutKeywords(schema: unknown, drop: Set<string>): unknown {
 	if (Array.isArray(schema)) return schema.map((item) => withoutKeywords(item, drop));
 	if (schema === null || typeof schema !== "object") return schema;
@@ -777,8 +734,6 @@ export function plainSchema(schema: unknown): unknown {
 function geminiSchema(schema: unknown): unknown {
 	return withoutKeywords(schema, GEMINI_DROPS);
 }
-/** Kept for the tests and older callers. */
-export const groqSchema = plainSchema;
 
 /** "Limit 8000, Requested 12345" from a per-minute size error, when present. */
 export function groqTokenLimit(message: string): { limit: number; requested: number } | null {
@@ -923,7 +878,6 @@ async function listModels(endpoint: Endpoint): Promise<Catalog | null> {
 
 /** Longest wait for a per-minute limit to reset; longer waits mean a daily limit. */
 const MAX_WAIT_S = 70;
-/** The fewest answer tokens worth asking for. */
 const MIN_OUT = 2000;
 /** Tokens a minute each model allows this key, learned from its errors, so later prompts skip requests that cannot fit. */
 const learnedLimits = new Map<string, number>();
@@ -1064,7 +1018,6 @@ async function withCompatible<T>(
 					}
 					const wait = Math.max(5, result.retryAfter || 20);
 					lastProblem = `${endpoint.label} ${model} is over its rate limit.`;
-					// Three waits, then the next model gets a turn.
 					if (rateWaits >= 3) break;
 					rateWaits += 1;
 					console.log(`${lastProblem} Retrying in ${wait} s.`);

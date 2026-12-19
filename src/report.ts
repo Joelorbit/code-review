@@ -2,11 +2,9 @@ import type { ReviewComment } from "./github.js";
 import type { Finding, PreviousFinding, ReviewResult } from "./review.js";
 import { VERSION } from "./version.js";
 
-/** Marks the review this action posts. */
 export const MARKER = "<!-- code-review-bot -->";
 /** Marks the walkthrough comment, which is edited in place on every review. */
 export const WALKTHROUGH_MARKER = "<!-- code-review:walkthrough -->";
-/** Marks answers to /ask questions. */
 export const CHAT_MARKER = "<!-- code-review:chat -->";
 /** Starts and ends the note in the walkthrough while automatic reviews are paused. */
 export const PAUSED_MARKER = "<!-- code-review:paused -->";
@@ -24,7 +22,6 @@ export interface ReviewState {
 	findings: PreviousFinding[];
 }
 
-/** A finding with the id its line comment carries from push to push. */
 export interface Tracked extends Finding {
 	id: string;
 }
@@ -137,11 +134,7 @@ function counts(findings: Finding[]): string {
 	return ORDER.map((s) => plural(findings.filter((f) => f.severity === s).length, s)).join(" · ");
 }
 
-/**
- * Give every finding an id: its own stable id (built-in checks have one), the
- * id of the previous finding it repeats, or a new one made from the commit.
- * Each id is used at most once.
- */
+/** Each finding's id: its own (built-in checks have one), the id of the earlier finding it repeats, or a new one. */
 export function assignIds(
 	findings: (Finding & { id?: string })[],
 	previous: PreviousFinding[],
@@ -164,7 +157,6 @@ export function assignIds(
 	});
 }
 
-/** The finding id a line comment carries, or null. */
 export function findingId(body: string | null | undefined): string | null {
 	return (body && FINDING_PATTERN.exec(body)?.[1]) || null;
 }
@@ -175,17 +167,12 @@ export const CLOSED_MARKER = "<!-- code-review:closed -->";
 /** Ends a /docstrings suggestion, so /resolve knows the thread is the reviewer's. */
 export const DOCSTRING_MARKER = "<!-- code-review:docstring -->";
 
-/**
- * Whether the reviewer's closing reply is a thread's last comment: the thread is
- * done and nobody argued since. Such a thread stays open only when the workflow
- * token was not allowed to resolve it.
- */
+/** True when the reviewer's closing reply is the thread's last comment: done, and nobody argued since. */
 export function closedByReviewer(comments: { body: string }[]): boolean {
 	const last = comments[comments.length - 1];
 	return comments.length > 1 && last !== undefined && last.body.includes(CLOSED_MARKER);
 }
 
-/** Whether every line from start to end can carry a multi-line comment. */
 function rangeCommentable(lines: Set<number> | undefined, start: number, end: number): boolean {
 	if (!lines || start <= 0 || end < start) return false;
 	for (let line = start; line <= end; line++) if (!lines.has(line)) return false;
@@ -291,7 +278,6 @@ function verdictHeading(decision: Verdict, blockers: number): string {
 }
 
 export interface ReviewExtras {
-	/** Earlier line comments resolved by this review. */
 	resolved: number;
 	/** Links to the open line comments of findings in placed.still, by finding id. */
 	links: Map<string, string>;
@@ -375,7 +361,6 @@ export function isPaused(body: string | null | undefined): boolean {
 	return Boolean(body?.includes(PAUSED_MARKER));
 }
 
-/** The walkthrough with the paused note added after its heading, or removed. */
 export function setPaused(body: string, paused: boolean): string {
 	const clean = body.replace(/\n*<!-- code-review:paused -->[\s\S]*?<!-- code-review:paused-end -->\n*/g, "\n\n");
 	if (!paused) return clean.replace(/\n{3,}/g, "\n\n");
@@ -386,12 +371,10 @@ export function setPaused(body: string, paused: boolean): string {
 	return lines.join("\n").replace(/\n{3,}/g, "\n\n");
 }
 
-/** A walkthrough with only its heading, for notes such as "paused" before the first review. */
 export function emptyWalkthrough(): string {
 	return `${WALKTHROUGH_MARKER}\n## ${icon("logo", 24)} Walkthrough\n`;
 }
 
-/** A short walkthrough for a status that comes before or instead of a review. */
 export function walkthroughNotice(kind: IconName, text: string, saved = "", paused = false): string {
 	const body = [WALKTHROUGH_MARKER, `## ${icon("logo", 24)} Walkthrough`, "", `${icon(kind)} ${text}`, saved]
 		.filter((line, i, all) => line !== "" || all[i - 1] !== "")
@@ -500,7 +483,6 @@ export function chatBody(answer: string, model: string): string {
 	].join("\n");
 }
 
-/** A short status reply, such as "Reviews are paused", with its icon. */
 export function noticeBody(kind: IconName, text: string): string {
 	return [CHAT_MARKER, `${icon(kind)} ${text}`].join("\n");
 }
@@ -541,7 +523,6 @@ export function helpBody(reviewJob: string): string {
 	].join("\n");
 }
 
-/** The review for the job's summary page on the Actions tab. */
 export function stepSummary(
 	result: ReviewResult,
 	decision: Verdict,
@@ -598,7 +579,6 @@ function indent(text: string, by: string): string {
 		.join("\n");
 }
 
-/** The review as plain text for a terminal, most severe findings first. */
 export function textReport(result: ReviewResult, decision: Verdict, model: string, paint: Paint = PLAIN): string {
 	const tone = { blocker: paint.red, suggestion: paint.yellow, nit: paint.dim } as const;
 	const out: string[] = [paint.bold("Summary"), indent(result.summary, "  "), ""];

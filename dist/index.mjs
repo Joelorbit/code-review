@@ -10,12 +10,14 @@ import {
   PROVIDERS,
   PROVIDER_INFO,
   ReviewError,
+  VERSION,
   WALKTHROUGH_MARKER,
   assignIds,
   buildDiff,
   builtInChecks,
   chatBody,
   closedByReviewer,
+  defuse,
   emptyWalkthrough,
   external_exports,
   fence,
@@ -28,6 +30,7 @@ import {
   icon,
   ignoredBy,
   isPaused,
+  isSecretFile,
   linkedIssues,
   maskSecrets,
   mergeChecks,
@@ -45,8 +48,9 @@ import {
   ticketKeys,
   verdict,
   walkthroughBody,
-  walkthroughNotice
-} from "./chunks/chunk-EYI5NUYP.mjs";
+  walkthroughNotice,
+  withoutSecrets
+} from "./chunks/chunk-PT67WCZD.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -113,9 +117,9 @@ function buildTestsPrompt(input2) {
     tag(
       "pull_request",
       {},
-      `<title>${input2.title}</title>
+      `<title>${defuse("title", input2.title)}</title>
 <description>
-${input2.description || "(none)"}
+${defuse("description", input2.description || "(none)")}
 </description>`
     ),
     ...input2.examples.map((f) => tag("example_test", { path: f.path }, f.content)),
@@ -126,7 +130,7 @@ ${input2.description || "(none)"}
 }
 function buildDocstringsPrompt(input2) {
   return [
-    tag("pull_request", {}, `<title>${input2.title}</title>`),
+    tag("pull_request", {}, `<title>${defuse("title", input2.title)}</title>`),
     ...input2.files.map((f) => tag("file", { path: f.path }, f.content)),
     tag("diff", {}, input2.diff),
     "Write the missing docstrings for the changed definitions."
@@ -187,7 +191,6 @@ var GitHub = class {
     const response = await this.send(path, init);
     return response.status === 204 ? void 0 : await response.json();
   }
-  /** Every page of a list endpoint, up to maxPages pages of 100. */
   async paginate(path, maxPages = 30) {
     const items = [];
     const separator = path.includes("?") ? "&" : "?";
@@ -205,7 +208,6 @@ var GitHub = class {
   changedFiles(number) {
     return this.paginate(`/repos/${this.repo}/pulls/${number}/files`);
   }
-  /** File text at a commit, or null when it does not exist there. */
   async fileAt(path, ref, repo = this.repo) {
     try {
       const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -218,14 +220,12 @@ var GitHub = class {
       throw error;
     }
   }
-  /** Every file path at a commit. */
   async tree(sha, repo = this.repo) {
     const result = await this.request(
       `/repos/${repo}/git/trees/${sha}?recursive=1`
     );
     return result.tree.filter((entry) => entry.type === "blob").map((entry) => entry.path);
   }
-  /** An issue, or null when it does not exist or cannot be read. */
   async issue(number) {
     try {
       return await this.request(`/repos/${this.repo}/issues/${number}`);
@@ -258,14 +258,12 @@ var GitHub = class {
       body: JSON.stringify({ body: fitBody(body) })
     });
   }
-  /** Pull request workflow runs for a commit, newest first. */
   async workflowRuns(headSha) {
     const result = await this.request(
       `/repos/${this.repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=50`
     );
     return result.workflow_runs;
   }
-  /** Jobs of a workflow run's latest attempt. */
   async runJobs(runId) {
     const result = await this.request(
       `/repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`
@@ -275,7 +273,6 @@ var GitHub = class {
   async rerunWorkflow(runId) {
     await this.request(`/repos/${this.repo}/actions/runs/${runId}/rerun`, { method: "POST" });
   }
-  /** Add an emoji reaction to a comment, as a quick "seen". */
   async react(commentId, inline, content) {
     const kind = inline ? "pulls" : "issues";
     await this.request(`/repos/${this.repo}/${kind}/comments/${commentId}/reactions`, {
@@ -299,7 +296,6 @@ var GitHub = class {
     }
     return json.data;
   }
-  /** Every line comment thread of a pull request, up to 1,000. */
   async reviewThreads(number) {
     const [owner, name] = this.repo.split("/");
     const threads = [];
@@ -360,7 +356,6 @@ var GitHub = class {
       if (!(error instanceof GitHubError) || error.status !== 422) throw error;
     }
   }
-  /** Open issues with a label, newest first. */
   issuesWithLabel(label) {
     return this.paginate(`/repos/${this.repo}/issues?labels=${encodeURIComponent(label)}&state=open`, 3);
   }
@@ -376,7 +371,6 @@ var GitHub = class {
       body: JSON.stringify({ body: fitBody(body) })
     });
   }
-  /** Start a check run on a commit; returns its id. */
   async createCheckRun(name, headSha, output) {
     const run = await this.request(`/repos/${this.repo}/check-runs`, {
       method: "POST",
@@ -395,17 +389,13 @@ var GitHub = class {
       })
     });
   }
-  /** Open pull requests whose head is owner:branch. */
   pullsByHead(owner, branch) {
     return this.paginate(`/repos/${this.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`, 2);
   }
   openPulls() {
     return this.paginate(`/repos/${this.repo}/pulls?state=open`, 5);
   }
-  /**
-   * Commit files on top of a commit and point a branch at the result. A
-   * branch that already exists is moved; it only ever holds generated files.
-   */
+  /** Commit files on top of a commit and move the branch there; it only ever holds generated files. */
   async commitFiles(branch, parent, message, files) {
     const base = await this.request(`/repos/${this.repo}/git/commits/${parent}`);
     const tree = await this.request(`/repos/${this.repo}/git/trees`, {
@@ -832,7 +822,7 @@ async function review(number, config, github, run) {
     });
     return;
   }
-  const diff = maskSecrets(built.diff);
+  const diff = maskSecrets(buildDiff(withoutSecrets(files)).diff);
   const saved = stateLine(state, walkthrough?.body);
   const writeWalkthrough = async (body) => {
     if (walkthrough) await github.updateIssueComment(walkthrough.id, body);
@@ -1074,7 +1064,7 @@ async function answer(github, number, config, event, inline, question) {
   if (!question) return noticeBody("unclear", "Add a question after `/ask`, for example `/ask why is this a blocker?`");
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const diff = maskSecrets(truncateDiff(buildDiff(files).diff, config.maxDiffChars));
   const conversation = await github.issueComments(number);
   const state = readState(findWalkthrough(conversation, config.botLogin)?.body);
@@ -1085,7 +1075,7 @@ async function answer(github, number, config, event, inline, question) {
     const comments = (await github.inlineComments(number)).filter((c) => c.id === root || c.in_reply_to_id === root).sort((a, b) => a.id - b.id);
     location = comment.path ? `${comment.path}:${comment.line ?? ""}` : void 0;
     thread = [
-      comment.diff_hunk ? `Code under discussion:
+      comment.diff_hunk && !isSecretFile(comment.path ?? "") ? `Code under discussion:
 ${comment.diff_hunk}` : "",
       ...comments.filter((c) => c.id !== comment.id).map((c) => `${c.user?.login ?? "someone"}: ${c.body.slice(0, 3e3)}`)
     ].filter(Boolean).join("\n\n");
@@ -1195,7 +1185,7 @@ Every future review in this repository follows this rule. See, edit, or delete t
 async function writeTests(github, number, config) {
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const raw = buildDiff(files).diff;
   if (!raw) return noticeBody("unclear", "There are no reviewable changes to write tests for.");
   const source = pullRequestSource(github, pr);
@@ -1317,7 +1307,7 @@ function testsComment(value, tests, model, why) {
 async function writeDocstrings(github, number, config) {
   requireKey(config);
   const pr = await github.pullRequest(number);
-  const files = reviewable(await github.changedFiles(number), config.ignored);
+  const files = withoutSecrets(reviewable(await github.changedFiles(number), config.ignored));
   const built = buildDiff(files);
   if (!built.diff) return noticeBody("unclear", "There are no reviewable changes to document.");
   const source = pullRequestSource(github, pr);
@@ -1429,6 +1419,7 @@ async function findPullForRun(github, run) {
   return (await github.openPulls()).find((p) => p.head.sha === run.head_sha) ?? null;
 }
 async function main() {
+  console.log(`code-review ${VERSION}`);
   const eventName = process.env.GITHUB_EVENT_NAME ?? "";
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
   const config = readConfig();
