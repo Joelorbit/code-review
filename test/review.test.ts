@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { geminiCandidates } from "../src/providers.js";
 import {
 	assignIds,
+	CLOSED_MARKER,
+	closedByReviewer,
 	findingId,
 	helpBody,
 	ICON_NAMES,
@@ -118,6 +120,15 @@ describe("placeFindings", () => {
 		expect(findingId(inline[0]?.body)).toBe("abc1234-7");
 		expect(findingId("no marker")).toBeNull();
 		expect(findingId(null)).toBeNull();
+	});
+
+	it("replies once in a thread it closed, unless someone answered after it", () => {
+		const finding = { body: "**Off by one**\n\n<!-- code-review:finding abc1234-1 -->" };
+		const closed = { body: `Fixed in def5678.\n\n${CLOSED_MARKER}` };
+		expect(closedByReviewer([finding])).toBe(false);
+		expect(closedByReviewer([finding, closed])).toBe(true);
+		expect(closedByReviewer([finding, closed, { body: "It is not fixed: the loop still starts at 1." }])).toBe(false);
+		expect(closedByReviewer([])).toBe(false);
 	});
 
 	it("does not post a finding again while its earlier comment is open", () => {

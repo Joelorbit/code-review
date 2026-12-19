@@ -56,7 +56,9 @@ import {
 } from "./providers.js";
 import {
 	assignIds,
+	CLOSED_MARKER,
 	chatBody,
+	closedByReviewer,
 	emptyWalkthrough,
 	fence,
 	findingId,
@@ -346,7 +348,8 @@ function previousFindings(
 	const out = new Map<string, PreviousFinding>();
 	for (const f of state?.findings ?? []) out.set(f.id, { ...f });
 	for (const [id, threads] of mine) {
-		const open = threads.find((t) => !t.isResolved);
+		// A thread already answered as fixed is not checked again; it is only resolved.
+		const open = threads.find((t) => !t.isResolved && !closedByReviewer(t.comments));
 		if (!open || out.has(id)) continue;
 		const body = open.comments[0]?.body ?? "";
 		const first = body.split("\n")[0] ?? "";
@@ -378,11 +381,12 @@ const RESOLVE_PERMISSIONS =
 
 let warnedResolve = false;
 
-/** Reply in a thread, then resolve it. True when it was resolved. */
+/** Reply in a thread once, then resolve it. True when it was resolved. */
 async function closeThread(github: GitHub, number: number, thread: ReviewThread, reply: string): Promise<boolean> {
 	const first = thread.comments[0];
 	try {
-		if (first) await github.replyToInlineComment(number, first.id, reply);
+		if (first && !closedByReviewer(thread.comments))
+			await github.replyToInlineComment(number, first.id, `${reply}\n\n${CLOSED_MARKER}`);
 		await github.resolveThread(thread.id);
 		return true;
 	} catch (error) {
@@ -560,8 +564,10 @@ async function review(number: number, config: Config, github: GitHub, run: RunIn
 		}
 
 		let resolved = 0;
-		for (const id of fixed) {
-			for (const thread of (mine.get(id) ?? []).filter((t) => !t.isResolved)) {
+		for (const [id, threads] of mine) {
+			for (const thread of threads) {
+				// Fixed now, or answered by an earlier run whose token was not allowed to resolve it.
+				if (thread.isResolved || !(fixed.has(id) || closedByReviewer(thread.comments))) continue;
 				if (await closeThread(github, number, thread, `${icon("fixed")} Fixed in ${sha}.`)) resolved += 1;
 			}
 		}

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
 import {
+  CLOSED_MARKER,
   DEFAULT_CONTEXT_CHARS,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -13,6 +14,7 @@ import {
   buildDiff,
   builtInChecks,
   chatBody,
+  closedByReviewer,
   emptyWalkthrough,
   external_exports,
   fence,
@@ -43,7 +45,7 @@ import {
   verdict,
   walkthroughBody,
   walkthroughNotice
-} from "./chunks/chunk-J4NCVF3I.mjs";
+} from "./chunks/chunk-W7AMSCOQ.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -735,7 +737,7 @@ function previousFindings(state, mine, botLogin) {
   const out = /* @__PURE__ */ new Map();
   for (const f of state?.findings ?? []) out.set(f.id, { ...f });
   for (const [id, threads] of mine) {
-    const open = threads.find((t) => !t.isResolved);
+    const open = threads.find((t) => !t.isResolved && !closedByReviewer(t.comments));
     if (!open || out.has(id)) continue;
     const body = open.comments[0]?.body ?? "";
     const first = body.split("\n")[0] ?? "";
@@ -761,7 +763,10 @@ var warnedResolve = false;
 async function closeThread(github, number, thread, reply) {
   const first = thread.comments[0];
   try {
-    if (first) await github.replyToInlineComment(number, first.id, reply);
+    if (first && !closedByReviewer(thread.comments))
+      await github.replyToInlineComment(number, first.id, `${reply}
+
+${CLOSED_MARKER}`);
     await github.resolveThread(thread.id);
     return true;
   } catch (error) {
@@ -908,8 +913,9 @@ async function review(number, config, github, run) {
       }
     }
     let resolved = 0;
-    for (const id of fixed) {
-      for (const thread of (mine.get(id) ?? []).filter((t) => !t.isResolved)) {
+    for (const [id, threads2] of mine) {
+      for (const thread of threads2) {
+        if (thread.isResolved || !(fixed.has(id) || closedByReviewer(thread.comments))) continue;
         if (await closeThread(github, number, thread, `${icon("fixed")} Fixed in ${sha}.`)) resolved += 1;
       }
     }

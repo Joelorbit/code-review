@@ -169,6 +169,19 @@ export function findingId(body: string | null | undefined): string | null {
 	return (body && FINDING_PATTERN.exec(body)?.[1]) || null;
 }
 
+/** Ends the reviewer's reply in a thread it closes, so it replies only once. */
+export const CLOSED_MARKER = "<!-- code-review:closed -->";
+
+/**
+ * Whether the reviewer's closing reply is a thread's last comment: the thread is
+ * done and nobody argued since. Such a thread stays open only when the workflow
+ * token was not allowed to resolve it.
+ */
+export function closedByReviewer(comments: { body: string }[]): boolean {
+	const last = comments[comments.length - 1];
+	return comments.length > 1 && last !== undefined && last.body.includes(CLOSED_MARKER);
+}
+
 /** Whether every line from start to end can carry a multi-line comment. */
 function rangeCommentable(lines: Set<number> | undefined, start: number, end: number): boolean {
 	if (!lines || start <= 0 || end < start) return false;

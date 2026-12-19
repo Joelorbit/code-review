@@ -64095,6 +64095,11 @@ function assignIds(findings, previous, sha) {
 function findingId(body) {
   return body && FINDING_PATTERN.exec(body)?.[1] || null;
 }
+var CLOSED_MARKER = "<!-- code-review:closed -->";
+function closedByReviewer(comments) {
+  const last = comments[comments.length - 1];
+  return comments.length > 1 && last !== void 0 && last.body.includes(CLOSED_MARKER);
+}
 function rangeCommentable(lines, start, end) {
   if (!lines || start <= 0 || end < start) return false;
   for (let line = start; line <= end; line++) if (!lines.has(line)) return false;
@@ -64455,6 +64460,8 @@ export {
   plural2 as plural,
   assignIds,
   findingId,
+  CLOSED_MARKER,
+  closedByReviewer,
   placeFindings,
   reviewBody,
   isPaused,
