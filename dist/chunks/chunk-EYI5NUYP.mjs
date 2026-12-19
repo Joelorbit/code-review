@@ -63125,7 +63125,6 @@ var PROVIDERS = [
   "mistral",
   "xai",
   "cerebras",
-  "ollama",
   "openai-compatible"
 ];
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -63220,16 +63219,6 @@ var PROVIDER_INFO = {
     defaultModel: "gpt-oss-120b",
     effort: "medium",
     contextChars: 6e4
-  },
-  ollama: {
-    label: "Ollama",
-    keyEnv: "OLLAMA_API_KEY",
-    keyUrl: "https://ollama.com/download",
-    keyRequired: false,
-    free: "free and private on your own machine",
-    defaultModel: "the best installed model",
-    effort: "medium",
-    contextChars: 24e3
   },
   "openai-compatible": {
     label: "OpenAI-compatible server",
@@ -63574,20 +63563,6 @@ function openRouterCandidates(catalog) {
   const second = usable.find(([id]) => familyRank(id) !== familyRank(first))?.[0];
   return second ? [first, second] : [first];
 }
-var LOCAL_FAMILIES = [/coder/, /gpt-oss/, /qwen3/, /deepseek/, /devstral|codestral/, /llama/, /gemma/, /mistral/];
-function ollamaCandidates(ids) {
-  const rank = (id) => {
-    const index = LOCAL_FAMILIES.findIndex((family) => family.test(id));
-    return index === -1 ? LOCAL_FAMILIES.length : index;
-  };
-  return [...ids].sort((a, b) => rank(a) - rank(b) || (billions(b) ?? 0) - (billions(a) ?? 0)).slice(0, 2);
-}
-function ollamaBase() {
-  const host = process.env.OLLAMA_HOST?.trim();
-  if (!host) return "http://localhost:11434/v1";
-  const url2 = /^https?:\/\//.test(host) ? host : `http://${host}`;
-  return `${url2.replace(/\/+$/, "")}/v1`;
-}
 var PRESETS = {
   groq: {
     baseUrl: process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1",
@@ -63668,19 +63643,6 @@ var PRESETS = {
     tokens: "max_completion_tokens",
     effort: (model, effort) => /gpt-oss|qwen/.test(model) ? THREE_LEVELS[effort] : void 0,
     maxOut: 16e3
-  },
-  ollama: {
-    baseUrl: ollamaBase(),
-    pick: (catalog) => {
-      if (!catalog) throw new ReviewError(`Could not reach Ollama at ${ollamaBase()}. Start it, or set OLLAMA_HOST.`);
-      const list = ollamaCandidates([...catalog.keys()]);
-      if (list.length === 0) throw new ReviewError("No Ollama model is installed. Run: ollama pull gpt-oss:20b");
-      return list;
-    },
-    json: () => "schema",
-    tokens: "max_tokens",
-    effort: () => void 0,
-    maxOut: 8192
   },
   "openai-compatible": {
     baseUrl: "",
@@ -63994,7 +63956,7 @@ ${JSON.stringify(schema)}` : request.system;
 }
 
 // src/version.ts
-var VERSION = "2.2.0";
+var VERSION = "2.2.1";
 
 // src/report.ts
 var MARKER = "<!-- code-review-bot -->";
@@ -64458,7 +64420,6 @@ export {
   generateReview,
   generateAnswer,
   generateStructured,
-  ollamaBase,
   VERSION,
   WALKTHROUGH_MARKER,
   icon,

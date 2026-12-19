@@ -30,7 +30,6 @@ export const PROVIDERS = [
 	"mistral",
 	"xai",
 	"cerebras",
-	"ollama",
 	"openai-compatible",
 ] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -45,7 +44,7 @@ export interface ProviderInfo {
 	keyEnv: string;
 	/** Where to create a key. */
 	keyUrl: string;
-	/** False when the provider works without a key, such as a local Ollama. */
+	/** False when the provider works without a key, such as a self-hosted server. */
 	keyRequired: boolean;
 	/** What is free, or empty for a paid provider. */
 	free: string;
@@ -147,16 +146,6 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
 		defaultModel: "gpt-oss-120b",
 		effort: "medium",
 		contextChars: 60_000,
-	},
-	ollama: {
-		label: "Ollama",
-		keyEnv: "OLLAMA_API_KEY",
-		keyUrl: "https://ollama.com/download",
-		keyRequired: false,
-		free: "free and private on your own machine",
-		defaultModel: "the best installed model",
-		effort: "medium",
-		contextChars: 24_000,
 	},
 	"openai-compatible": {
 		label: "OpenAI-compatible server",
@@ -655,24 +644,6 @@ export function openRouterCandidates(catalog: Catalog): string[] {
 	return second ? [first, second] : [first];
 }
 
-const LOCAL_FAMILIES = [/coder/, /gpt-oss/, /qwen3/, /deepseek/, /devstral|codestral/, /llama/, /gemma/, /mistral/];
-
-/** Installed Ollama models, best reviewer first. */
-export function ollamaCandidates(ids: string[]): string[] {
-	const rank = (id: string) => {
-		const index = LOCAL_FAMILIES.findIndex((family) => family.test(id));
-		return index === -1 ? LOCAL_FAMILIES.length : index;
-	};
-	return [...ids].sort((a, b) => rank(a) - rank(b) || (billions(b) ?? 0) - (billions(a) ?? 0)).slice(0, 2);
-}
-
-export function ollamaBase(): string {
-	const host = process.env.OLLAMA_HOST?.trim();
-	if (!host) return "http://localhost:11434/v1";
-	const url = /^https?:\/\//.test(host) ? host : `http://${host}`;
-	return `${url.replace(/\/+$/, "")}/v1`;
-}
-
 const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 	groq: {
 		baseUrl: process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1",
@@ -763,19 +734,6 @@ const PRESETS: Record<Exclude<Provider, "gemini" | "anthropic">, Preset> = {
 		tokens: "max_completion_tokens",
 		effort: (model, effort) => (/gpt-oss|qwen/.test(model) ? THREE_LEVELS[effort] : undefined),
 		maxOut: 16000,
-	},
-	ollama: {
-		baseUrl: ollamaBase(),
-		pick: (catalog) => {
-			if (!catalog) throw new ReviewError(`Could not reach Ollama at ${ollamaBase()}. Start it, or set OLLAMA_HOST.`);
-			const list = ollamaCandidates([...catalog.keys()]);
-			if (list.length === 0) throw new ReviewError("No Ollama model is installed. Run: ollama pull gpt-oss:20b");
-			return list;
-		},
-		json: () => "schema",
-		tokens: "max_tokens",
-		effort: () => undefined,
-		maxOut: 8192,
 	},
 	"openai-compatible": {
 		baseUrl: "",

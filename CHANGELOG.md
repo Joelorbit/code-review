@@ -1,6 +1,10 @@
 # Changelog
 
-Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.0` (or a commit SHA) to stay on one version.
+Workflows that use `@v2` always get the newest 2.x release. Pin `@v2.2.1` (or a commit SHA) to stay on one version.
+
+## 2.2.1 (2026-12-19)
+
+- Removed the `ollama` provider and the command line's local Ollama fallback, both added in 2.2.0. For a model on your own server, use `provider: openai-compatible` with `base-url`.
 
 ## 2.2.0 (2026-12-19)
 

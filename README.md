@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Joelorbit/code-review?color=1F6F4A" alt="MIT license"></a>
 </p>
 
-A free, open-source AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer: it comments on the exact lines with problems, offers one-click fixes, remembers what it said on earlier pushes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with the AI you choose: Gemini, Groq, or OpenRouter for free, OpenAI, Claude, DeepSeek, Mistral, xAI, or Cerebras with a paid key, or a local model through Ollama.
+A free, open-source AI code reviewer for GitHub pull requests and for your terminal, in the spirit of CodeRabbit. It reviews like a careful senior engineer: it comments on the exact lines with problems, offers one-click fixes, remembers what it said on earlier pushes, and approves or blocks the merge. It runs as a GitHub Action in your own repository with the AI you choose: Gemini, Groq, or OpenRouter for free, OpenAI, Claude, DeepSeek, Mistral, xAI, or Cerebras with a paid key, or an OpenAI-compatible server you run yourself.
 
 There is no server of ours in between: your code goes from GitHub Actions straight to the provider you pick, with your key.
 
@@ -37,19 +37,18 @@ The [manual setup](#manual-setup) lists the same steps.
 
 ## Which AI to pick
 
-| `provider`          | Cost                  | Secret               | Get a key                                                            | Good for                                                                                                                         |
-| ------------------- | --------------------- | -------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `gemini` (default)  | Free tier, no card    | `GEMINI_API_KEY`     | [aistudio.google.com/apikey](https://aistudio.google.com/apikey)     | Most repositories. Large free limits, so the reviewer reads whole files and their imports.                                       |
-| `groq`              | Free tier, no card    | `GROQ_API_KEY`       | [console.groq.com/keys](https://console.groq.com/keys)               | Very fast. The free tier allows about 8,000 tokens a minute, so bigger pull requests are reviewed with less context or in parts. |
-| `openrouter`        | Free models           | `OPENROUTER_API_KEY` | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)   | Trying strong open models for free: 50 requests a day, 20 a minute. Picks the best free model that follows a JSON schema.        |
-| `openai`            | Paid                  | `OPENAI_API_KEY`     | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | GPT models with strict structured output. Also works with Azure OpenAI through `base-url`.                                       |
-| `anthropic`         | Paid                  | `ANTHROPIC_API_KEY`  | [console.anthropic.com](https://console.anthropic.com/settings/keys) | The deepest reviews (`claude-opus-5-5`), for code where a missed bug is expensive.                                               |
-| `deepseek`          | Paid, low cost        | `DEEPSEEK_API_KEY`   | [platform.deepseek.com](https://platform.deepseek.com/api_keys)      | Strong reviews for little money.                                                                                                 |
-| `mistral`           | Paid                  | `MISTRAL_API_KEY`    | [console.mistral.ai](https://console.mistral.ai/api-keys)            | European hosting.                                                                                                                |
-| `xai`               | Paid                  | `XAI_API_KEY`        | [console.x.ai](https://console.x.ai)                                 | Grok models.                                                                                                                     |
-| `cerebras`          | Paid                  | `CEREBRAS_API_KEY`   | [cloud.cerebras.ai](https://cloud.cerebras.ai)                       | Very fast open models.                                                                                                           |
-| `ollama`            | Free, on your machine | none                 | [ollama.com](https://ollama.com)                                     | Code that must not leave your network. Runs on a self-hosted runner or in the terminal.                                          |
-| `openai-compatible` | Depends               | your choice          | Set `base-url`                                                       | Any server with an OpenAI-style API: vLLM, LM Studio, LiteLLM, a company gateway.                                                |
+| `provider`          | Cost               | Secret               | Get a key                                                            | Good for                                                                                                                         |
+| ------------------- | ------------------ | -------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `gemini` (default)  | Free tier, no card | `GEMINI_API_KEY`     | [aistudio.google.com/apikey](https://aistudio.google.com/apikey)     | Most repositories. Large free limits, so the reviewer reads whole files and their imports.                                       |
+| `groq`              | Free tier, no card | `GROQ_API_KEY`       | [console.groq.com/keys](https://console.groq.com/keys)               | Very fast. The free tier allows about 8,000 tokens a minute, so bigger pull requests are reviewed with less context or in parts. |
+| `openrouter`        | Free models        | `OPENROUTER_API_KEY` | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)   | Trying strong open models for free: 50 requests a day, 20 a minute. Picks the best free model that follows a JSON schema.        |
+| `openai`            | Paid               | `OPENAI_API_KEY`     | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | GPT models with strict structured output. Also works with Azure OpenAI through `base-url`.                                       |
+| `anthropic`         | Paid               | `ANTHROPIC_API_KEY`  | [console.anthropic.com](https://console.anthropic.com/settings/keys) | The deepest reviews (`claude-opus-5-5`), for code where a missed bug is expensive.                                               |
+| `deepseek`          | Paid, low cost     | `DEEPSEEK_API_KEY`   | [platform.deepseek.com](https://platform.deepseek.com/api_keys)      | Strong reviews for little money.                                                                                                 |
+| `mistral`           | Paid               | `MISTRAL_API_KEY`    | [console.mistral.ai](https://console.mistral.ai/api-keys)            | European hosting.                                                                                                                |
+| `xai`               | Paid               | `XAI_API_KEY`        | [console.x.ai](https://console.x.ai)                                 | Grok models.                                                                                                                     |
+| `cerebras`          | Paid               | `CEREBRAS_API_KEY`   | [cloud.cerebras.ai](https://cloud.cerebras.ai)                       | Very fast open models.                                                                                                           |
+| `openai-compatible` | Depends            | your choice          | Set `base-url`                                                       | Any server with an OpenAI-style API: vLLM, LM Studio, LiteLLM, a company gateway.                                                |
 
 When `model` is empty, the reviewer asks the provider which models the key can use and picks a strong one, with a second model as a fallback. Free tiers and trials change; check each provider's limits page for today's numbers.
 
@@ -114,7 +113,7 @@ Pull request text, code, issues, and replies are treated as data. Anything aimed
 - **Open-source maintainer:** contributors from forks get specific feedback within minutes (with [fork mode](#pull-requests-from-forks)), and `/ask` answers "why is this a blocker?" without waiting for you.
 - **Learning and onboarding:** new developers get line-by-line explanations with the fix, and can `/ask` follow-up questions without feeling they are bothering anyone.
 - **Before you push:** run `code-review` in your terminal, or as a git hook, so the pull request is clean on the first try.
-- **Code that must stay private:** run a local model with Ollama on your own runner; nothing leaves your network.
+- **Code that must stay private:** point `openai-compatible` at a model server you host, such as vLLM or LM Studio, and run the review on your own runner; nothing leaves your network.
 
 ## Team learnings
 
@@ -172,14 +171,12 @@ export GEMINI_API_KEY=...            # or any key from the table above
 npx -y github:Joelorbit/code-review#v2
 ```
 
-With no key set, it uses a local [Ollama](https://ollama.com) when one is running (`ollama pull gpt-oss:20b` gives good reviews).
-
 | Option                              | Meaning                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------ |
 | `--base <ref>`                      | Branch to compare with. Default: the remote's default branch, `main`, or `master`.   |
 | `--staged`                          | Review only staged changes.                                                          |
 | `--provider`, `--model`, `--effort` | Same as the action inputs below. The default provider is the first whose key is set. |
-| `--base-url <url>`                  | An OpenAI-style API, for `openai-compatible`, a proxy, or a remote Ollama.           |
+| `--base-url <url>`                  | An OpenAI-style API, for `openai-compatible` or a proxy.                             |
 | `--ignore "docs/**,*.snap"`         | Paths to skip.                                                                       |
 | `--json`                            | Print the review as JSON, for scripts and editors.                                   |
 | `--no-fail`                         | Exit 0 even when there are blockers.                                                 |
@@ -268,30 +265,30 @@ The chat workflow's permissions, each for a command: `actions: write` lets `/rev
 
 ## Inputs
 
-| Input                                  | Default                                                      | Meaning                                                                                                                    |
-| -------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `provider`                             | `gemini`                                                     | One of the providers in [Which AI to pick](#which-ai-to-pick).                                                             |
-| `api-key`                              | (none)                                                       | API key for the provider, from a secret. Not needed for a local Ollama.                                                    |
-| `base-url`                             | (provider's own)                                             | An OpenAI-style API to call instead: required for `openai-compatible`; also for a proxy, Azure OpenAI, or a remote Ollama. |
-| `model`                                | picked for the key                                           | Model ID.                                                                                                                  |
-| `effort`                               | per provider                                                 | For models that think: `low`, `medium`, `high`, `xhigh`, or `max`.                                                         |
-| `guidelines`                           | `.github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md` | Rule files, read from the base branch. Missing files are skipped.                                                          |
-| `ignore`                               | (none)                                                       | Comma- or newline-separated globs of paths not to review.                                                                  |
-| `review-drafts`                        | `true`                                                       | Review drafts too, so authors get feedback while they work.                                                                |
-| `review-job`                           | `ai-review`                                                  | The job `/review` and `/resume` re-run; `request-review` in fork mode.                                                     |
-| `check-name`                           | `ai-review`                                                  | The check fork mode reports on the pull request.                                                                           |
-| `jira-url`, `jira-email`, `jira-token` | (none)                                                       | Read linked Jira issues. See [Linked issues](#linked-issues-github-jira-and-linear).                                       |
-| `linear-api-key`                       | (none)                                                       | Read linked Linear issues.                                                                                                 |
-| `github-token`                         | `github.token`                                               | Token that reads the pull request and posts the review.                                                                    |
-| `bot-login`                            | `github-actions[bot]`                                        | Account that posts the reviews; change it with a different token.                                                          |
-| `max-diff-chars`                       | `300000`                                                     | Larger diffs are not reviewed and must be split.                                                                           |
-| `max-context-chars`                    | per provider                                                 | Budget for the full text of changed and related files.                                                                     |
+| Input                                  | Default                                                      | Meaning                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `provider`                             | `gemini`                                                     | One of the providers in [Which AI to pick](#which-ai-to-pick).                                           |
+| `api-key`                              | (none)                                                       | API key for the provider, from a secret. Optional for an `openai-compatible` server that takes no key.   |
+| `base-url`                             | (provider's own)                                             | An OpenAI-style API to call instead: required for `openai-compatible`; also for a proxy or Azure OpenAI. |
+| `model`                                | picked for the key                                           | Model ID.                                                                                                |
+| `effort`                               | per provider                                                 | For models that think: `low`, `medium`, `high`, `xhigh`, or `max`.                                       |
+| `guidelines`                           | `.github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md` | Rule files, read from the base branch. Missing files are skipped.                                        |
+| `ignore`                               | (none)                                                       | Comma- or newline-separated globs of paths not to review.                                                |
+| `review-drafts`                        | `true`                                                       | Review drafts too, so authors get feedback while they work.                                              |
+| `review-job`                           | `ai-review`                                                  | The job `/review` and `/resume` re-run; `request-review` in fork mode.                                   |
+| `check-name`                           | `ai-review`                                                  | The check fork mode reports on the pull request.                                                         |
+| `jira-url`, `jira-email`, `jira-token` | (none)                                                       | Read linked Jira issues. See [Linked issues](#linked-issues-github-jira-and-linear).                     |
+| `linear-api-key`                       | (none)                                                       | Read linked Linear issues.                                                                               |
+| `github-token`                         | `github.token`                                               | Token that reads the pull request and posts the review.                                                  |
+| `bot-login`                            | `github-actions[bot]`                                        | Account that posts the reviews; change it with a different token.                                        |
+| `max-diff-chars`                       | `300000`                                                     | Larger diffs are not reviewed and must be split.                                                         |
+| `max-context-chars`                    | per provider                                                 | Budget for the full text of changed and related files.                                                   |
 
 Output: `verdict` is `APPROVE` or `REQUEST_CHANGES`.
 
 ## Security and privacy
 
-- Your code is sent only to the provider you choose, with your key, from your own workflow runs; this project runs no server. What the provider keeps is up to its terms, and some free tiers may use prompts to improve their models. For private code, read the terms, use a paid tier, or run Ollama.
+- Your code is sent only to the provider you choose, with your key, from your own workflow runs; this project runs no server. What the provider keeps is up to its terms, and some free tiers may use prompts to improve their models. For private code, read the terms, use a paid tier, or run a model on your own server with `openai-compatible`.
 - Files that look like secrets (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.npmrc`) are never sent, and known key formats in the diff are masked before anything leaves the runner. A leaked key in a diff is still reported as a blocker, with only its first characters shown.
 - Workflows use the smallest permissions that work, and each one is explained in [Manual setup](#manual-setup). Only collaborators can run commands.
 - In fork mode the code of a pull request is never checked out or run.
@@ -313,7 +310,7 @@ Honest about what this is not:
 
 `Joelorbit/code-review@v2` means "the newest 2.x release". The `v2` tag moves forward with every fix and feature that does not break your workflow, so you get them without editing anything. Breaking changes would come as `v3`, which you opt into.
 
-For a version that never changes, pin an exact release such as `@v2.2.0`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
+For a version that never changes, pin an exact release such as `@v2.2.1`, or a commit SHA. The [changelog](CHANGELOG.md) lists what each release changed.
 
 ## Contributing
 
@@ -329,7 +326,7 @@ npm run check   # lint, typecheck, tests, build
 To release: set `version` in `package.json` and `src/version.ts`, add a `CHANGELOG.md` entry, merge, then push the tag. The release workflow checks the build, publishes the GitHub release, and moves `v2`.
 
 ```bash
-git tag v2.2.0 && git push origin v2.2.0
+git tag v2.2.1 && git push origin v2.2.1
 ```
 
 ## License

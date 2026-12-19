@@ -36,7 +36,6 @@ body:
         - mistral
         - xai
         - cerebras
-        - ollama
         - openai-compatible
     validations:
       required: true

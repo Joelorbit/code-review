@@ -20,5 +20,5 @@
 
 <text x="929" y="400" font-family="Adwaita Sans" font-weight="400" font-size="30" fill="#2D3339">Approve or block</text>
 <rect x="104" y="466" width="1072" height="1" fill="#D0D7DE"/>
-<text x="108" y="534" font-family="Adwaita Sans" font-weight="400" font-size="28" fill="#57606A">Gemini · Groq · OpenRouter · OpenAI · Claude · DeepSeek · Mistral · Ollama</text>
+<text x="108" y="534" font-family="Adwaita Sans" font-weight="400" font-size="28" fill="#57606A">Gemini · Groq · OpenRouter · OpenAI · Claude · DeepSeek · Mistral · xAI</text>
 </svg>

@@ -3,8 +3,6 @@ import {
 	extractJson,
 	generateReview,
 	newestModels,
-	ollamaBase,
-	ollamaCandidates,
 	openRouterCandidates,
 	PROVIDER_INFO,
 	PROVIDERS,
@@ -210,23 +208,11 @@ describe("other providers", () => {
 		expect(sent[0]?.body).toHaveProperty("max_tokens");
 	});
 
-	it("Ollama: no key, the best installed model, schema output", async () => {
-		const sent = mockApi(["llama3.2:3b", "qwen2.5-coder:7b", "nomic-embed-text"], [answer]);
-		const result = await generateReview(input, options("ollama", { apiKey: "" }));
-		expect(result.model).toBe("qwen2.5-coder:7b");
-		expect(sent[0]?.url).toBe("http://localhost:11434/v1/chat/completions");
-		expect(sent[0]?.headers).not.toHaveProperty("Authorization");
+	it("OpenRouter: without a model list, the default free model and a non-strict schema", async () => {
+		const sent = mockApi(null, [answer]);
+		const result = await generateReview(input, options("openrouter"));
+		expect(result.model).toBe("z-ai/glm-5.3:free");
 		expect(sent[0]?.body.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: false } });
-	});
-
-	it("Ollama: says how to start it when it is not running", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () => {
-				throw new TypeError("fetch failed");
-			}),
-		);
-		await expect(generateReview(input, options("ollama", { apiKey: "" }))).rejects.toThrow(/Could not reach Ollama/);
 	});
 
 	it("an OpenAI-compatible server needs a base URL", async () => {
@@ -413,28 +399,6 @@ describe("model choice helpers", () => {
 		expect(
 			newestModels(["gpt-6-sol", "gpt-6.10-sol", "gpt-6.2-sol", "gpt-6.2-terra"], /^gpt-(\d+)(?:\.(\d+))?-sol$/),
 		).toEqual(["gpt-6.10-sol", "gpt-6.2-sol", "gpt-6-sol"]);
-	});
-
-	it("prefers coding models among installed Ollama models", () => {
-		expect(ollamaCandidates(["llama3.1:8b", "qwen2.5-coder:32b", "qwen2.5-coder:7b", "gemma3:4b"])).toEqual([
-			"qwen2.5-coder:32b",
-			"qwen2.5-coder:7b",
-		]);
-	});
-
-	it("reads OLLAMA_HOST with or without a scheme", () => {
-		const saved = process.env.OLLAMA_HOST;
-		try {
-			delete process.env.OLLAMA_HOST;
-			expect(ollamaBase()).toBe("http://localhost:11434/v1");
-			process.env.OLLAMA_HOST = "gpu-box:11434";
-			expect(ollamaBase()).toBe("http://gpu-box:11434/v1");
-			process.env.OLLAMA_HOST = "https://ollama.example.com/";
-			expect(ollamaBase()).toBe("https://ollama.example.com/v1");
-		} finally {
-			if (saved === undefined) delete process.env.OLLAMA_HOST;
-			else process.env.OLLAMA_HOST = saved;
-		}
 	});
 
 	it("skips small and non-JSON OpenRouter models and picks a second family", () => {

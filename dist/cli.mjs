@@ -20,12 +20,11 @@ import {
   isSkippedFile,
   maskSecrets,
   mergeChecks,
-  ollamaBase,
   reviewable,
   splitGitDiff,
   textReport,
   verdict
-} from "./chunks/chunk-5CJSAIJ5.mjs";
+} from "./chunks/chunk-EYI5NUYP.mjs";
 import "./chunks/chunk-AEMU7U56.mjs";
 import "./chunks/chunk-STAD5K65.mjs";
 
@@ -59,9 +58,9 @@ Options:
   --base <ref>        Branch to compare with. Default: the remote's default branch, main, or master.
   --staged            Review only staged changes (for a pre-commit hook).
   --provider <name>   ${PROVIDERS.join(", ")}.
-                      Default: the first provider whose key is set, else a local Ollama.
+                      Default: the first provider whose key is set.
   --model <id>        Model ID. Default: picked for the provider (see the README).
-  --base-url <url>    OpenAI-style API to use, for openai-compatible, a proxy, or a remote Ollama.
+  --base-url <url>    OpenAI-style API to use, for openai-compatible or a proxy.
   --effort <level>    low, medium, high, xhigh, or max, for models that think. Default: per provider.
   --ignore <globs>    Comma-separated paths to skip, such as "docs/**,*.snap".
   --guidelines <list> Comma-separated rule files. Default: .github/code-review.md,CLAUDE.md,AGENTS.md,CONTRIBUTING.md
@@ -72,7 +71,6 @@ Options:
 
 Keys: set one of
 ${keyLines()}
-  Ollama needs no key: it runs on your machine (https://ollama.com). OLLAMA_HOST picks another host.
   openai-compatible takes --base-url, and OPENAI_COMPATIBLE_API_KEY when the server needs a key.
 
 Files that look like secrets (.env, *.pem, *.key, id_rsa, ...) are never sent, and known key formats are masked.
@@ -121,14 +119,6 @@ function defaultBase() {
   }
   throw new ReviewError("Could not find a base branch. Pass one with --base.");
 }
-async function ollamaRunning() {
-  try {
-    const response = await fetch(`${ollamaBase()}/models`, { signal: AbortSignal.timeout(1500) });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
 function stop(message) {
   console.error(`code-review: ${message}`);
   process.exit(2);
@@ -158,8 +148,8 @@ async function run() {
     console.log(VERSION);
     return 0;
   }
-  const provider = values.provider ?? DETECT.find((p) => process.env[PROVIDER_INFO[p].keyEnv]) ?? (await ollamaRunning() ? "ollama" : void 0) ?? stop(
-    `Set an API key, or start Ollama for free local reviews. Gemini and Groq have free keys:
+  const provider = values.provider ?? DETECT.find((p) => process.env[PROVIDER_INFO[p].keyEnv]) ?? stop(
+    `Set an API key. Gemini and Groq have free keys:
 ${keyLines()}
 Run code-review --help for more.`
   );
